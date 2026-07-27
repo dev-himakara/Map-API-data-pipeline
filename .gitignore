@@ -1,0 +1,28 @@
+# Environment variables
+.env
+
+# Cache directories
+cache/
+
+# Output files
+output/*.csv
+output/*.json
+!output/.gitkeep
+
+# Logs
+logs/
+*.log
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+ENV/
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp

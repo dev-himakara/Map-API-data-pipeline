@@ -1,0 +1,35 @@
+# SME Category Mappings and Codes
+
+categories:
+  Accommodation:
+    code: "ACC"
+    google_type: "lodging"
+    description: "Hotels, guest houses, resorts, homestays, hostels"
+  Food_Beverage:
+    code: "FNB"
+    google_type: "restaurant"
+    description: "Restaurants, cafes, bakeries, juice bars"
+  Wellness:
+    code: "WEL"
+    google_type: "spa"
+    description: "Spas, ayurvedic centers, massage centers, yoga retreats"
+  Retail_Handicrafts:
+    code: "RET"
+    google_type: "store"
+    description: "Souvenir shops, handicraft stores, gem shops, tea shops"
+  Activity_Tour:
+    code: "ACT"
+    google_type: "travel_agency"
+    description: "Tour operators, travel agencies, surf schools, diving centers"
+
+district_codes:
+  Galle: "GAL"
+  Kandy: "KAN"
+  Colombo: "CMB"
+  Matara: "MAT"
+  Jaffna: "JAF"
+  Nuwara Eliya: "NEL"
+  Badulla: "BAD"
+  Hambantota: "HAM"
+  Trincomalee: "TRI"
+  Batticaloa: "BAT"

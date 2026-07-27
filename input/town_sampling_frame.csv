@@ -1,0 +1,16 @@
+Town_ID,District,Town,Latitude,Longitude,Search_Radius_m,Selected
+T001,Galle,Hikkaduwa,6.1395,80.1023,5000,Yes
+T002,Galle,Unawatuna,6.0108,80.2495,5000,Yes
+T003,Galle,Galle Fort,6.0268,80.2170,3000,Yes
+T004,Kandy,Kandy Town,7.2906,80.6337,5000,Yes
+T005,Kandy,Katugastota,7.3200,80.6200,4000,Yes
+T006,Kandy,Peradeniya,7.2667,80.5964,4000,Yes
+T007,Colombo,Colombo Fort,6.9344,79.8428,3000,Yes
+T008,Colombo,Negombo,7.2083,79.8358,5000,Yes
+T009,Colombo,Mount Lavinia,6.8300,79.8640,4000,Yes
+T010,Matara,Matara Town,5.9496,80.5469,5000,Yes
+T011,Matara,Weligama,5.9733,80.4278,5000,Yes
+T012,Matara,Mirissa,5.9483,80.4578,4000,Yes
+T013,Nuwara Eliya,Nuwara Eliya Town,6.9497,80.7891,5000,Yes
+T014,Nuwara Eliya,Ella,6.8667,81.0467,5000,Yes
+T015,Nuwara Eliya,Bandarawela,6.8333,80.9833,4000,Yes

@@ -1,0 +1,46 @@
+# Global configuration settings for Tourism SME Data Collection Pipeline
+
+api:
+  google_places:
+    nearby_url: "https://places.googleapis.com/v1/places:searchNearby"
+    text_search_url: "https://places.googleapis.com/v1/places:searchText"
+    max_results_per_request: 20
+    request_delay_seconds: 1.0
+    max_retries: 3
+    retry_backoff_factor: 2.0
+    max_total_requests_per_run: 500
+  overpass:
+    url: "https://overpass-api.de/api/interpreter"
+    request_delay_seconds: 2.0
+    timeout_seconds: 60
+    max_retries: 3
+
+spatial:
+  # Metric Projected Coordinate Reference System for Sri Lanka (SLD99 / Sri Lanka Grid 2099)
+  projected_crs: "EPSG:5235"
+  competitor_radii_m:
+    - 2000
+    - 5000
+  default_town_search_radius_m: 5000
+  main_road_osm_highway_types:
+    - "trunk"
+    - "primary"
+    - "secondary"
+
+validation:
+  max_distance_from_town_center_multiplier: 1.5
+  exclusion_keywords:
+    - "bank"
+    - "atm"
+    - "pharmacy"
+    - "school"
+    - "college"
+    - "university"
+    - "government office"
+    - "hospital"
+    - "clinic"
+    - "supermarket"
+    - "police"
+    - "court"
+    - "post office"
+    - "telecom"

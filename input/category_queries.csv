@@ -1,0 +1,6 @@
+SME_Category,Google_Included_Type,Text_Query_Template,Enabled
+Accommodation,lodging,"hotel OR guest house OR homestay in {Town}, Sri Lanka",Yes
+Food_Beverage,restaurant,"restaurant OR cafe in {Town}, Sri Lanka",Yes
+Wellness,spa,"spa OR ayurveda centre in {Town}, Sri Lanka",Yes
+Retail_Handicrafts,store,"souvenir shop OR handicraft shop in {Town}, Sri Lanka",Yes
+Activity_Tour,travel_agency,"tour operator OR travel agency OR surf school OR diving centre in {Town}, Sri Lanka",Yes
