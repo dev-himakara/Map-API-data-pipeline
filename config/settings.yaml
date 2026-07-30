@@ -11,6 +11,9 @@ api:
     max_total_requests_per_run: 500
   overpass:
     url: "https://overpass-api.de/api/interpreter"
+    fallback_urls:
+      - "https://overpass.kumi.systems/api/interpreter"
+      - "https://overpass.private.coffee/api/interpreter"
     request_delay_seconds: 2.0
     timeout_seconds: 60
     max_retries: 3

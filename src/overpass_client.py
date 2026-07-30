@@ -16,6 +16,7 @@ class OverpassClient:
         cache_manager: CacheManager,
         logger,
         overpass_url: str = "https://overpass-api.de/api/interpreter",
+        fallback_urls: list = None,
         request_delay_seconds: float = 2.0,
         timeout_seconds: int = 60,
         max_retries: int = 3
@@ -23,6 +24,7 @@ class OverpassClient:
         self.cache_manager = cache_manager
         self.logger = logger
         self.overpass_url = overpass_url
+        self.endpoints = [overpass_url] + (fallback_urls or [])
         self.request_delay_seconds = request_delay_seconds
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
@@ -64,43 +66,37 @@ class OverpassClient:
 
         self.logger.info(f"LIVE API REQUEST: OSM Overpass API for Town={town_id} (Radius={radius_m}m)")
         
-        retry_count = 0
-        backoff = 3.0
-
-        while retry_count <= self.max_retries:
-            try:
-                res = requests.post(
-                    self.overpass_url,
-                    data={"data": query},
-                    headers={"User-Agent": "TourismSMEDataCollector/1.0 (Undergraduate Research Project)"},
-                    timeout=self.timeout_seconds
-                )
-                if res.status_code == 200:
-                    data = res.json()
-                    self.cache_manager.save_osm_roads_cache(town_id, data)
-                    self.live_request_count += 1
-                    time.sleep(self.request_delay_seconds)
-                    return data
-                
-                if res.status_code in (429, 500, 502, 503, 504):
-                    self.logger.warning(f"Overpass transient error HTTP {res.status_code}. Retrying in {backoff:.1f}s...")
+        for endpoint in self.endpoints:
+            retry_count = 0
+            backoff = 2.0
+            while retry_count < self.max_retries:
+                try:
+                    res = requests.post(
+                        endpoint,
+                        data={"data": query},
+                        headers={"User-Agent": "TourismSMEDataCollector/1.0 (Undergraduate Research Project)"},
+                        timeout=self.timeout_seconds
+                    )
+                    if res.status_code == 200:
+                        data = res.json()
+                        self.cache_manager.save_osm_roads_cache(town_id, data)
+                        self.live_request_count += 1
+                        time.sleep(self.request_delay_seconds)
+                        return data
+                    
+                    self.logger.warning(f"Overpass endpoint {endpoint} returned HTTP {res.status_code}. Retrying...")
                     time.sleep(backoff)
                     backoff *= 2.0
                     retry_count += 1
-                    continue
-                else:
-                    self.logger.error(f"Overpass HTTP Error {res.status_code}: {res.text}")
-                    self.failed_request_count += 1
-                    res.raise_for_status()
 
-            except requests.RequestException as e:
-                self.logger.warning(f"Overpass Exception: {e}. Retrying in {backoff:.1f}s...")
-                time.sleep(backoff)
-                backoff *= 2.0
-                retry_count += 1
+                except requests.RequestException as e:
+                    self.logger.warning(f"Overpass endpoint {endpoint} failed: {e}. Retrying...")
+                    time.sleep(backoff)
+                    backoff *= 2.0
+                    retry_count += 1
 
         self.failed_request_count += 1
-        self.logger.error(f"Overpass query failed for Town={town_id} after {self.max_retries} attempts.")
+        self.logger.error(f"All Overpass endpoints failed for Town={town_id}.")
         empty_data = {"elements": []}
         self.cache_manager.save_osm_roads_cache(town_id, empty_data)
         return empty_data

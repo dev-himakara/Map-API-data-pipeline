@@ -24,12 +24,15 @@ categories:
 
 district_codes:
   Galle: "GAL"
-  Kandy: "KAN"
-  Colombo: "CMB"
   Matara: "MAT"
-  Jaffna: "JAF"
+  Colombo: "CMB"
+  Kandy: "KAN"
   Nuwara Eliya: "NEL"
   Badulla: "BAD"
-  Hambantota: "HAM"
+  Anuradhapura: "ANU"
+  Polonnaruwa: "POL"
   Trincomalee: "TRI"
+  Jaffna: "JAF"
+  Hambantota: "HAM"
   Batticaloa: "BAT"
+

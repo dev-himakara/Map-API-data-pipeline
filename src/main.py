@@ -122,6 +122,8 @@ def collect(
     overpass_client = OverpassClient(
         cache_manager=cache_mgr,
         logger=logger,
+        overpass_url=loader.settings["api"]["overpass"].get("url", "https://overpass-api.de/api/interpreter"),
+        fallback_urls=loader.settings["api"]["overpass"].get("fallback_urls", []),
         request_delay_seconds=loader.settings["api"]["overpass"]["request_delay_seconds"]
     )
 

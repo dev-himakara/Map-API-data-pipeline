@@ -81,14 +81,40 @@ class GooglePlacesClient:
 
         self.logger.info(f"LIVE API REQUEST: Google Places Nearby Search for Town={town_id}, Category={category}, Type={included_type}")
         
+        all_places = []
+        page_count = 1
+        max_pages = 3
+
         response_data = self._make_post_request(self.nearby_url, headers, payload)
-        
-        # Save to cache immediately
-        self.cache_manager.save_google_places_cache(town_id, category, response_data)
         self.live_request_count += 1
         
+        places = response_data.get("places", [])
+        all_places.extend(places)
+        next_page_token = response_data.get("nextPageToken")
+
+        while next_page_token and page_count < max_pages:
+            page_count += 1
+            self.logger.info(f"Fetching page {page_count} for Town={town_id}, Category={category} using nextPageToken...")
+            time.sleep(2.0)  # Wait for page token activation
+            
+            page_payload = {"pageToken": next_page_token}
+            try:
+                page_response = self._make_post_request(self.nearby_url, headers, page_payload)
+                self.live_request_count += 1
+                new_places = page_response.get("places", [])
+                all_places.extend(new_places)
+                next_page_token = page_response.get("nextPageToken")
+            except Exception as e:
+                self.logger.warning(f"Pagination request failed for page {page_count}: {e}")
+                break
+
+        consolidated_data = {"places": all_places}
+
+        # Save to cache immediately
+        self.cache_manager.save_google_places_cache(town_id, category, consolidated_data)
+        
         time.sleep(self.request_delay_seconds)
-        return response_data
+        return consolidated_data
 
     def search_bus_stations(
         self,
