@@ -5,8 +5,7 @@
 cache/
 
 # Output files
-output/*.csv
-output/*.json
+output/*
 !output/.gitkeep
 
 # Input administrative boundaries (large geojson/shapefiles)
