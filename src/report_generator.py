@@ -1,11 +1,11 @@
 import json
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import pandas as pd
 
 
 class ReportGenerator:
-    """Generates collection logs and comprehensive JSON data quality reports."""
+    """Generates collection logs and comprehensive JSON data quality reports with GN boundary metrics."""
 
     def __init__(self, output_dir: Path = Path("output")):
         self.output_dir = output_dir
@@ -13,40 +13,73 @@ class ReportGenerator:
 
     def generate_quality_report(
         self,
-        raw_records: List[Dict[str, Any]],
+        config: Dict[str, Any],
+        raw_candidates: List[Dict[str, Any]],
+        inside_records: List[Dict[str, Any]],
+        outside_records: List[Dict[str, Any]],
+        edge_records: List[Dict[str, Any]],
+        invalid_records: List[Dict[str, Any]],
         cleaned_records: List[Dict[str, Any]],
         review_queue: List[Dict[str, Any]],
-        total_discovered_raw_count: int,
-        live_request_count: int,
-        cache_hit_count: int,
-        failed_request_count: int,
-        start_time_iso: str,
-        end_time_iso: str
+        search_params_df: Optional[pd.DataFrame] = None,
+        boundary_meta_df: Optional[pd.DataFrame] = None,
+        live_request_count: int = 0,
+        cache_hit_count: int = 0,
+        failed_request_count: int = 0,
+        start_time_iso: str = "",
+        end_time_iso: str = ""
     ) -> Path:
         """Creates output/data_quality_report.json."""
+
+        boundary_cfg = config.get("boundary", {})
         
-        df_raw = pd.DataFrame(raw_records) if raw_records else pd.DataFrame()
+        df_inside = pd.DataFrame(inside_records) if inside_records else pd.DataFrame()
+        df_cleaned = pd.DataFrame(cleaned_records) if cleaned_records else pd.DataFrame()
+        df_cand = pd.DataFrame(raw_candidates) if raw_candidates else pd.DataFrame()
 
-        counts_by_district = df_raw["District"].value_counts().to_dict() if not df_raw.empty else {}
-        counts_by_town = df_raw["Town"].value_counts().to_dict() if not df_raw.empty else {}
-        counts_by_category = df_raw["SME_Category"].value_counts().to_dict() if not df_raw.empty else {}
+        counts_by_district = df_cleaned["District"].value_counts().to_dict() if not df_cleaned.empty and "District" in df_cleaned.columns else {}
+        counts_by_ds = df_cleaned["DS_Division"].value_counts().to_dict() if not df_cleaned.empty and "DS_Division" in df_cleaned.columns else {}
+        counts_by_town = df_cleaned["Town_ID"].value_counts().to_dict() if not df_cleaned.empty and "Town_ID" in df_cleaned.columns else {}
+        counts_by_category = df_cleaned["SME_Category"].value_counts().to_dict() if not df_cleaned.empty and "SME_Category" in df_cleaned.columns else {}
 
-        missing_ratings_count = int(df_raw["Google_Rating"].isna().sum()) if not df_raw.empty and "Google_Rating" in df_raw.columns else 0
-        missing_reviews_count = int(df_raw["Google_Review_Count"].isna().sum()) if not df_raw.empty and "Google_Review_Count" in df_raw.columns else 0
+        missing_ratings_count = int(df_cleaned["Google_Rating"].isna().sum()) if not df_cleaned.empty and "Google_Rating" in df_cleaned.columns else 0
+        missing_reviews_count = int(df_cleaned["Google_Review_Count"].isna().sum()) if not df_cleaned.empty and "Google_Review_Count" in df_cleaned.columns else 0
+
+        # Unique Google_Place_IDs
+        unique_pids = len(set(df_cand["Google_Place_ID"])) if not df_cand.empty and "Google_Place_ID" in df_cand.columns else 0
+
+        # Location search parameters lookup
+        radii_summary = search_params_df.to_dict(orient="records") if search_params_df is not None else []
+        boundary_summary = boundary_meta_df.to_dict(orient="records") if boundary_meta_df is not None else []
 
         report = {
+            "boundary_provenance": {
+                "source_file": boundary_cfg.get("source_file"),
+                "source_name": boundary_cfg.get("source_name"),
+                "dataset_version": boundary_cfg.get("dataset_version"),
+                "source_crs": boundary_cfg.get("source_crs_expected"),
+                "working_crs": boundary_cfg.get("working_crs"),
+                "strict_within_predicate": boundary_cfg.get("strict_within_predicate", True),
+                "allow_noncontiguous_cluster": boundary_cfg.get("allow_noncontiguous_cluster", False)
+            },
             "collection_summary": {
                 "collection_start_time": start_time_iso,
                 "collection_end_time": end_time_iso,
-                "total_businesses_discovered_raw": total_discovered_raw_count,
-                "unique_businesses_deduplicated": len(raw_records),
-                "duplicates_removed_globally": max(0, total_discovered_raw_count - len(raw_records)),
-                "cleaned_records_count": len(cleaned_records),
+                "total_api_candidates_harvested": len(raw_candidates),
+                "unique_google_place_ids": unique_pids,
+                "inside_boundary_focal_cases": len(inside_records),
+                "outside_boundary_candidates": len(outside_records),
+                "boundary_edge_review_candidates": len(edge_records),
+                "invalid_coordinate_candidates": len(invalid_records),
+                "final_cleaned_focal_sme_cases": len(cleaned_records),
                 "review_queue_flagged_count": len(review_queue)
             },
-            "breakdowns": {
+            "location_boundaries_meta": boundary_summary,
+            "location_search_parameters": radii_summary,
+            "focal_sme_breakdowns": {
                 "by_district": counts_by_district,
-                "by_town": counts_by_town,
+                "by_ds_division": counts_by_ds,
+                "by_town_id": counts_by_town,
                 "by_category": counts_by_category
             },
             "data_quality_issues": {

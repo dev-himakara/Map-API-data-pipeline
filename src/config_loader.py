@@ -1,29 +1,34 @@
 import os
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 import yaml
 import pandas as pd
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, field_validator
 
-# Load environment variables from .env file if present
 load_dotenv()
 
 
-class TownRecord(BaseModel):
+class TownSamplingRecord(BaseModel):
     Town_ID: str
+    Tourism_Location_Label: str
     District: str
-    Town: str
-    Latitude: float
-    Longitude: float
-    Search_Radius_m: float
+    DS_Division: str
+    GN_PCODEs: str
+    Boundary_Type: str
+    Boundary_Source: str
+    Search_Buffer_m: float
     Selected: str
+    Notes: Optional[str] = ""
 
     @field_validator("Selected")
     def validate_selected(cls, v: str) -> str:
-        if v.strip().lower() not in ("yes", "no", "true", "false"):
+        if str(v).strip().lower() not in ("yes", "no", "true", "false"):
             raise ValueError("Selected column must be 'Yes' or 'No'")
-        return v.strip().capitalize()
+        return str(v).strip().capitalize()
+
+
+TownRecord = TownSamplingRecord
 
 
 class CategoryQueryRecord(BaseModel):
@@ -34,9 +39,9 @@ class CategoryQueryRecord(BaseModel):
 
     @field_validator("Enabled")
     def validate_enabled(cls, v: str) -> str:
-        if v.strip().lower() not in ("yes", "no", "true", "false"):
+        if str(v).strip().lower() not in ("yes", "no", "true", "false"):
             raise ValueError("Enabled column must be 'Yes' or 'No'")
-        return v.strip().capitalize()
+        return str(v).strip().capitalize()
 
 
 class ConfigLoader:
@@ -60,28 +65,36 @@ class ConfigLoader:
         api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
         return api_key
 
-    def load_town_sampling_frame(self, path: Path = None) -> List[TownRecord]:
+    def load_town_sampling_frame(self, path: Path = None) -> List[TownSamplingRecord]:
         path = path or (self.input_dir / "town_sampling_frame.csv")
         if not path.exists():
             raise FileNotFoundError(f"Town sampling frame file not found: {path}")
 
         df = pd.read_csv(path)
-        required_cols = {"Town_ID", "District", "Town", "Latitude", "Longitude", "Search_Radius_m", "Selected"}
+        
+        # Check required new schema columns
+        required_cols = {
+            "Town_ID", "Tourism_Location_Label", "District", "DS_Division",
+            "GN_PCODEs", "Boundary_Type", "Boundary_Source", "Search_Buffer_m", "Selected"
+        }
         missing = required_cols - set(df.columns)
         if missing:
-            raise ValueError(f"town_sampling_frame.csv missing required columns: {missing}")
+            raise ValueError(f"town_sampling_frame.csv missing required GN schema columns: {missing}")
 
         records = []
         for idx, row in df.iterrows():
             try:
-                rec = TownRecord(
+                rec = TownSamplingRecord(
                     Town_ID=str(row["Town_ID"]).strip(),
+                    Tourism_Location_Label=str(row["Tourism_Location_Label"]).strip(),
                     District=str(row["District"]).strip(),
-                    Town=str(row["Town"]).strip(),
-                    Latitude=float(row["Latitude"]),
-                    Longitude=float(row["Longitude"]),
-                    Search_Radius_m=float(row["Search_Radius_m"]),
-                    Selected=str(row["Selected"]).strip()
+                    DS_Division=str(row["DS_Division"]).strip(),
+                    GN_PCODEs=str(row["GN_PCODEs"]).strip(),
+                    Boundary_Type=str(row["Boundary_Type"]).strip(),
+                    Boundary_Source=str(row["Boundary_Source"]).strip(),
+                    Search_Buffer_m=float(row["Search_Buffer_m"]),
+                    Selected=str(row["Selected"]).strip(),
+                    Notes=str(row.get("Notes", "")).strip() if pd.notna(row.get("Notes")) else ""
                 )
                 records.append(rec)
             except Exception as e:

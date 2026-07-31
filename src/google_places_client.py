@@ -83,7 +83,7 @@ class GooglePlacesClient:
         
         all_places = []
         page_count = 1
-        max_pages = 3
+        max_pages = 2
 
         response_data = self._make_post_request(self.nearby_url, headers, payload)
         self.live_request_count += 1

@@ -1,16 +1,6 @@
-Town_ID,District,Town,Latitude,Longitude,Search_Radius_m,Selected
-T001,Galle,Hikkaduwa,6.1395,80.1023,5000,Yes
-T002,Galle,Unawatuna,6.0108,80.2495,5000,Yes
-T003,Galle,Galle Fort,6.0268,80.2170,3000,Yes
-T004,Kandy,Kandy Town,7.2906,80.6337,5000,Yes
-T005,Kandy,Katugastota,7.3200,80.6200,4000,Yes
-T006,Kandy,Peradeniya,7.2667,80.5964,4000,Yes
-T007,Colombo,Colombo Fort,6.9344,79.8428,3000,Yes
-T008,Colombo,Negombo,7.2083,79.8358,5000,Yes
-T009,Colombo,Mount Lavinia,6.8300,79.8640,4000,Yes
-T010,Matara,Matara Town,5.9496,80.5469,5000,Yes
-T011,Matara,Weligama,5.9733,80.4278,5000,Yes
-T012,Matara,Mirissa,5.948247215880023,80.47170826725291,4000,Yes
-T013,Nuwara Eliya,Nuwara Eliya Town,6.9497,80.7891,5000,Yes
-T014,Nuwara Eliya,Ella,6.8667,81.0467,5000,Yes
-T015,Nuwara Eliya,Bandarawela,6.8333,80.9833,4000,Yes
+Town_ID,Tourism_Location_Label,District,DS_Division,GN_PCODEs,Boundary_Type,Boundary_Source,Search_Buffer_m,Selected,Notes
+T001,Mirissa,Matara,Weligama,LK4001,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Mirissa tourism area represented by official GN division
+T002,Hikkaduwa_Tourism_Area,Galle,Hikkaduwa,LK4002;LK4003,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,750,Yes,Tourism destination spans two contiguous GN divisions
+T003,Unawatuna,Galle,Habaraduwa,LK4004,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Unawatuna beach tourism zone
+T004,Galle_Fort,Galle,Galle Four Gravets,LK4005,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,300,Yes,Galle Fort heritage tourism precinct
+T005,Kandy_Town,Kandy,Kandy Four Gravets,LK4006;LK4007,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Central Kandy city tourism area

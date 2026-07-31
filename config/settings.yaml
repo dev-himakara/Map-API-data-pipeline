@@ -18,9 +18,38 @@ api:
     timeout_seconds: 60
     max_retries: 3
 
+boundary:
+  source_file: "input/admin_boundaries/lka_admbnda_adm4_gn.shp"
+  source_name: "HDX COD-AB Sri Lanka ADM4 / Survey Department of Sri Lanka"
+  dataset_version: "USER_MUST_SET_FROM_DOWNLOADED_DATASET"
+  source_crs_expected: "EPSG:4326"
+  working_crs: "EPSG:5234"  # Sri Lanka Metric Grid (Kandawala)
+  field_mapping:
+    gn_pcode: "ADM4_PCODE"
+    gn_name: "ADM4_EN"
+    ds_pcode: "ADM3_PCODE"
+    ds_name: "ADM3_EN"
+    district_pcode: "ADM2_PCODE"
+    district_name: "ADM2_EN"
+  strict_within_predicate: true
+  edge_case_handling: "review"
+  allow_noncontiguous_cluster: false
+  minimum_api_radius_m: 1000
+  maximum_api_radius_m: 50000
+  unusual_radius_warning_m: 10000
+  default_search_buffer_m: 500
+  road_search_buffer_m: 2000
+
+category_priority:
+  - Accommodation
+  - Food_Beverage
+  - Wellness
+  - Retail_Handicrafts
+  - Activity_Tour
+
 spatial:
-  # Metric Projected Coordinate Reference System for Sri Lanka (SLD99 / Sri Lanka Grid 2099)
-  projected_crs: "EPSG:5235"
+  # Metric Projected Coordinate Reference System for Sri Lanka
+  projected_crs: "EPSG:5234"
   competitor_radii_m:
     - 2000
     - 5000

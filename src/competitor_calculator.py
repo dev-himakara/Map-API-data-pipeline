@@ -7,64 +7,106 @@ EARTH_RADIUS_METERS = 6371000.0
 
 class CompetitorCalculator:
     """
-    Computes competitor counts for each business within 2km and 5km radius
-    using a BallTree with Haversine distance metric.
-    Operates offline without calling external APIs.
+    Computes competitor counts for focal SME cases within 2km and 5km radius
+    using a BallTree with Haversine distance metric over the complete market-context dataset.
     """
 
     @staticmethod
-    def compute_competitor_counts(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def compute_dual_dataset_competitor_counts(
+        focal_records: List[Dict[str, Any]],
+        market_context_records: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
         """
         Calculates Same_Type_Competitor_Count_2km and Same_Type_Competitor_Count_5km
-        for every business in the dataset.
+        for each focal SME case using candidate establishments in the market context dataset.
         """
-        if not records:
-            return records
+        if not focal_records or not market_context_records:
+            for rec in focal_records:
+                rec["Same_Type_Competitor_Count_2km"] = 0
+                rec["Same_Type_Competitor_Count_5km"] = 0
+                rec["Competitor_Context_Definition"] = (
+                    "All valid deduplicated tourism SME candidates within selected-location discovery coverage; cross-boundary inclusion allowed"
+                )
+            return focal_records
 
-        # Group record indices by SME_Category
-        category_groups: Dict[str, List[int]] = {}
-        for idx, rec in enumerate(records):
-            cat = rec.get("SME_Category", "")
-            if cat not in category_groups:
-                category_groups[cat] = []
-            category_groups[cat].append(idx)
+        # Group market context candidates by SME_Category
+        market_by_cat: Dict[str, Tuple[List[Dict[str, Any]], np.ndarray, BallTree]] = {}
 
-        # Process each category independently
-        for cat, indices in category_groups.items():
-            if not indices:
-                continue
+        cat_grouped_market: Dict[str, List[Dict[str, Any]]] = {}
+        for m_rec in market_context_records:
+            cat = m_rec.get("SME_Category", "")
+            if cat not in cat_grouped_market:
+                cat_grouped_market[cat] = []
+            cat_grouped_market[cat].append(m_rec)
 
-            # Extract valid lat/lon for this category
-            valid_indices = []
+        # Build BallTree for each category in market context
+        category_trees: Dict[str, Dict[str, Any]] = {}
+
+        for cat, m_recs in cat_grouped_market.items():
+            valid_m_recs = []
             coords_deg = []
-            for idx in indices:
-                lat = records[idx].get("Latitude")
-                lon = records[idx].get("Longitude")
-                if lat is not None and lon is not None:
-                    valid_indices.append(idx)
+            for m_rec in m_recs:
+                lat = m_rec.get("Latitude")
+                lon = m_rec.get("Longitude")
+                if lat is not None and lon is not None and not np.isnan(lat) and not np.isnan(lon):
+                    valid_m_recs.append(m_rec)
                     coords_deg.append([lat, lon])
 
-            if len(coords_deg) == 0:
+            if coords_deg:
+                coords_rad = np.radians(np.array(coords_deg))
+                tree = BallTree(coords_rad, metric="haversine")
+                category_trees[cat] = {
+                    "records": valid_m_recs,
+                    "coords_rad": coords_rad,
+                    "tree": tree,
+                    "place_ids": [r.get("Google_Place_ID") for r in valid_m_recs]
+                }
+
+        # 2km and 5km radii in radians
+        r2_rad = 2000.0 / EARTH_RADIUS_METERS
+        r5_rad = 5000.0 / EARTH_RADIUS_METERS
+
+        # Query counts for each focal SME case
+        for f_rec in focal_records:
+            f_cat = f_rec.get("SME_Category", "")
+            f_lat = f_rec.get("Latitude")
+            f_lon = f_rec.get("Longitude")
+            f_pid = f_rec.get("Google_Place_ID")
+
+            f_rec["Competitor_Context_Definition"] = (
+                "All valid deduplicated tourism SME candidates within selected-location discovery coverage; cross-boundary inclusion allowed"
+            )
+
+            if f_lat is None or f_lon is None or np.isnan(f_lat) or np.isnan(f_lon) or f_cat not in category_trees:
+                f_rec["Same_Type_Competitor_Count_2km"] = 0
+                f_rec["Same_Type_Competitor_Count_5km"] = 0
                 continue
 
-            # Convert to radians for BallTree (lat, lon)
-            coords_rad = np.radians(np.array(coords_deg))
+            tree_info = category_trees[f_cat]
+            tree = tree_info["tree"]
+            place_ids = tree_info["place_ids"]
 
-            # Build BallTree with Haversine metric
-            tree = BallTree(coords_rad, metric="haversine")
+            f_coord_rad = np.radians(np.array([[f_lat, f_lon]]))
 
-            # 2km radius in radians
-            r2_rad = 2000.0 / EARTH_RADIUS_METERS
-            # 5km radius in radians
-            r5_rad = 5000.0 / EARTH_RADIUS_METERS
+            # Query indices within radii
+            ind_2km = tree.query_radius(f_coord_rad, r=r2_rad)[0]
+            ind_5km = tree.query_radius(f_coord_rad, r=r5_rad)[0]
 
-            # Query counts within radius
-            counts_2km = tree.query_radius(coords_rad, r=r2_rad, count_only=True)
-            counts_5km = tree.query_radius(coords_rad, r=r5_rad, count_only=True)
+            # Exclude self
+            if f_pid:
+                c2 = sum(1 for idx in ind_2km if place_ids[idx] != f_pid)
+                c5 = sum(1 for idx in ind_5km if place_ids[idx] != f_pid)
+            else:
+                m_recs = tree_info["records"]
+                c2 = sum(1 for idx in ind_2km if m_recs[idx] is not f_rec)
+                c5 = sum(1 for idx in ind_5km if m_recs[idx] is not f_rec)
 
-            # Assign counts back to records (subtracting 1 to exclude the business itself)
-            for i, rec_idx in enumerate(valid_indices):
-                records[rec_idx]["Same_Type_Competitor_Count_2km"] = int(max(0, counts_2km[i] - 1))
-                records[rec_idx]["Same_Type_Competitor_Count_5km"] = int(max(0, counts_5km[i] - 1))
+            f_rec["Same_Type_Competitor_Count_2km"] = int(c2)
+            f_rec["Same_Type_Competitor_Count_5km"] = int(c5)
 
-        return records
+        return focal_records
+
+    @staticmethod
+    def compute_competitor_counts(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Legacy helper for single-dataset calculations."""
+        return CompetitorCalculator.compute_dual_dataset_competitor_counts(records, records)

@@ -1,44 +1,185 @@
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 import pandas as pd
+import geopandas as gpd
+import shapely.geometry as sg
 
 from src.utils import haversine_distance, generate_case_id
-from src.config_loader import TownRecord
 
 
 class DataValidator:
     """
-    Handles global deduplication, bus station association, review flagging,
-    and generating clean datasets and review queues.
+    Handles candidate spatial point-in-polygon classification, global deduplication,
+    multi-location conflict detection, bus station association, review queue flagging,
+    and generating clean output datasets.
     """
 
-    def __init__(self, category_mapping: Dict[str, Any], exclusion_keywords: List[str] = None):
+    def __init__(
+        self,
+        category_mapping: Dict[str, Any],
+        exclusion_keywords: List[str] = None,
+        category_priority: List[str] = None
+    ):
         self.category_mapping = category_mapping
         self.exclusion_keywords = [k.lower() for k in (exclusion_keywords or [])]
+        self.category_priority = category_priority or [
+            "Accommodation", "Food_Beverage", "Wellness", "Retail_Handicrafts", "Activity_Tour"
+        ]
+
+    def classify_candidates_spatially(
+        self,
+        candidate_records: List[Dict[str, Any]],
+        location_boundaries_gdf: gpd.GeoDataFrame,
+        adm4_gdf: Optional[gpd.GeoDataFrame] = None
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Spatially tests every candidate against ALL selected dissolved location polygons.
+        
+        Returns:
+            Tuple of (all_candidates_raw, inside_records, outside_records, edge_records, invalid_records)
+        """
+        inside_records = []
+        outside_records = []
+        edge_records = []
+        invalid_records = []
+
+        # Prepare lookup of dissolved location polygons
+        loc_map = {}
+        for idx, row in location_boundaries_gdf.iterrows():
+            loc_map[row["Town_ID"]] = {
+                "geom": row["geometry"],
+                "label": row["Tourism_Location_Label"],
+                "pcode": row.get("GN_PCODEs", ""),
+                "b_type": row.get("Boundary_Type", ""),
+                "b_source": row.get("Boundary_Source", "")
+            }
+
+        # Spatial index for ADM4 individual polygons if provided
+        adm4_spatial_index = adm4_gdf.sindex if adm4_gdf is not None else None
+
+        for rec in candidate_records:
+            lat = rec.get("Latitude")
+            lon = rec.get("Longitude")
+
+            if lat is None or lon is None or pd.isna(lat) or pd.isna(lon):
+                rec["Spatial_Classification"] = "Invalid_Coordinate"
+                rec["Within_Town_Boundary"] = False
+                rec["Assigned_Town_ID"] = None
+                rec["ADM4_PCODE_Contained"] = None
+                invalid_records.append(rec)
+                continue
+
+            point = sg.Point(float(lon), float(lat))
+
+            # Test point against ALL location polygons
+            matching_town_ids = []
+            edge_town_ids = []
+
+            for t_id, loc_info in loc_map.items():
+                poly = loc_info["geom"]
+                if poly.contains(point) or poly.within(point): # strict within
+                    matching_town_ids.append(t_id)
+                elif poly.touches(point) or poly.intersects(point) and not poly.contains(point):
+                    edge_town_ids.append(t_id)
+
+            # Find ADM4 P-code contained
+            contained_pcode = None
+            if adm4_gdf is not None:
+                possible_matches_index = list(adm4_spatial_index.intersection(point.bounds))
+                possible_matches = adm4_gdf.iloc[possible_matches_index]
+                for p_idx, p_row in possible_matches.iterrows():
+                    if p_row.geometry.contains(point):
+                        contained_pcode = p_row["gn_pcode"]
+                        break
+
+            rec["ADM4_PCODE_Contained"] = contained_pcode
+
+            # Determine Spatial Classification
+            if len(matching_town_ids) == 1:
+                assigned_id = matching_town_ids[0]
+                rec["Spatial_Classification"] = "Inside_Boundary"
+                rec["Within_Town_Boundary"] = True
+                rec["Assigned_Town_ID"] = assigned_id
+                rec["Town_ID"] = assigned_id
+                rec["Boundary_Type"] = loc_map[assigned_id]["b_type"]
+                rec["Boundary_Source"] = loc_map[assigned_id]["b_source"]
+                inside_records.append(rec)
+
+            elif len(matching_town_ids) > 1:
+                rec["Spatial_Classification"] = "Multiple_Selected_Locations_Error"
+                rec["Within_Town_Boundary"] = False
+                rec["Assigned_Town_ID"] = None
+                rec["Notes"] = f"Conflict: Point falls inside multiple location polygons: {matching_town_ids}"
+                edge_records.append(rec)
+
+            elif len(edge_town_ids) > 0:
+                rec["Spatial_Classification"] = "Boundary_Edge_Review"
+                rec["Within_Town_Boundary"] = False
+                rec["Assigned_Town_ID"] = None
+                edge_records.append(rec)
+
+            else:
+                rec["Spatial_Classification"] = "Outside_Boundary"
+                rec["Within_Town_Boundary"] = False
+                rec["Assigned_Town_ID"] = None
+                outside_records.append(rec)
+
+        return candidate_records, inside_records, outside_records, edge_records, invalid_records
+
+    def deduplicate_canonical_places(
+        self,
+        candidate_records: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """
+        Deduplicates candidate records by Google_Place_ID.
+        Resolves SME category conflicts using category_priority.
+        """
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for rec in candidate_records:
+            pid = rec.get("Google_Place_ID")
+            if not pid:
+                continue
+            if pid not in grouped:
+                grouped[pid] = []
+            grouped[pid].append(rec)
+
+        canonical_records = []
+
+        for pid, occurrences in grouped.items():
+            if len(occurrences) == 1:
+                canonical_records.append(occurrences[0].copy())
+            else:
+                # Pick category with highest priority
+                cats = [str(occ.get("SME_Category")) for occ in occurrences if occ.get("SME_Category")]
+                best_occ = occurrences[0].copy()
+                best_rank = 999
+
+                for occ in occurrences:
+                    cat = occ.get("SME_Category")
+                    rank = self.category_priority.index(cat) if cat in self.category_priority else 900
+                    if rank < best_rank:
+                        best_rank = rank
+                        best_occ = occ.copy()
+
+                if cats:
+                    best_occ["Notes"] = (str(best_occ.get("Notes", "")) + f" | Category resolved from multiple queries ({', '.join(cats)}) using priority order.").strip(" | ")
+                canonical_records.append(best_occ)
+
+        return canonical_records
 
     def deduplicate_global(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Removes exact duplicate records based on Google_Place_ID."""
-        seen_place_ids = set()
-        deduped = []
-
-        for rec in records:
-            place_id = rec.get("Google_Place_ID")
-            if place_id and place_id not in seen_place_ids:
-                seen_place_ids.add(place_id)
-                deduped.append(rec)
-
-        return deduped
+        """Alias for backward compatibility with deduplicate_canonical_places."""
+        return self.deduplicate_canonical_places(records)
 
     def assign_case_ids(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Assigns formatted Case_ID to each record."""
         district_codes = self.category_mapping.get("district_codes", {})
         categories_cfg = self.category_mapping.get("categories", {})
 
-        # Group sequence counter by District-Town-Category
         group_counters: Dict[str, int] = {}
 
         for rec in records:
             district = rec.get("District", "")
-            town = rec.get("Town", "")
+            town = rec.get("Town", rec.get("Assigned_Town_ID", ""))
             category = rec.get("SME_Category", "")
 
             d_code = district_codes.get(district, district[:3].upper())
@@ -56,14 +197,12 @@ class DataValidator:
     def associate_nearest_bus_station(
         self,
         sme_records: List[Dict[str, Any]],
-        bus_stations: List[Dict[str, Any]],
-        town_records: Dict[str, TownRecord]
+        bus_stations: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
         """
         Calculates Haversine distance to nearest bus station collected for the business's town.
-        If no bus station is found, sets fields to None and updates Notes.
+        Retains station whether inside or outside boundary.
         """
-        # Group bus stations by Town_ID
         town_bus_map: Dict[str, List[Dict[str, Any]]] = {}
         for bs in bus_stations:
             t_id = bs.get("Town_ID")
@@ -72,7 +211,7 @@ class DataValidator:
             town_bus_map[t_id].append(bs)
 
         for rec in sme_records:
-            t_id = rec.get("Town_ID")
+            t_id = rec.get("Town_ID", rec.get("Town_ID_Query", ""))
             sme_lat = rec.get("Latitude")
             sme_lon = rec.get("Longitude")
 
@@ -86,10 +225,9 @@ class DataValidator:
                 rec["Nearest_Bus_Station_Latitude"] = None
                 rec["Nearest_Bus_Station_Longitude"] = None
                 rec["Distance_to_Bus_Station_m"] = None
-                rec["Notes"] = "No Google-listed bus/transit station found within search radius"
+                rec["Notes"] = (str(rec.get("Notes", "")) + " | No Google-listed bus/transit station found").strip(" | ")
                 continue
 
-            # Find nearest bus station
             min_dist = float("inf")
             best_station = None
 
@@ -114,19 +252,13 @@ class DataValidator:
     def validate_and_flag(
         self,
         records: List[Dict[str, Any]],
-        towns_map: Dict[str, TownRecord] = None,
+        towns_map: Dict[str, Any] = None,
         max_dist_multiplier: float = 1.5
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-        """
-        Flags records for manual review queue based on data quality rules.
-        
-        Returns:
-            Tuple of (raw_records, cleaned_records, review_queue_records)
-        """
+        """Flags records for manual review queue based on research rules."""
         cleaned_records = []
         review_queue = []
 
-        # Map to detect duplicate names within same town
         town_name_counts: Dict[Tuple[str, str], int] = {}
         for rec in records:
             key = (rec.get("Town_ID", ""), rec.get("Business_Name", "").strip().lower())
@@ -162,34 +294,20 @@ class DataValidator:
             if missing_fields:
                 review_reasons.append(f"Missing attributes: {', '.join(missing_fields)}")
 
-            # Check 4: Distance from town center exceeds search radius threshold
-            town_rec = towns_map.get(t_id) if towns_map else None
-            if town_rec and rec.get("Latitude") and rec.get("Longitude"):
-                dist_center = haversine_distance(
-                    rec["Latitude"], rec["Longitude"], town_rec.Latitude, town_rec.Longitude
-                )
-                max_allowed = town_rec.Search_Radius_m * max_dist_multiplier
-                if dist_center > max_allowed:
-                    review_reasons.append(
-                        f"Distance from town center ({dist_center:.0f}m) exceeds threshold ({max_allowed:.0f}m)"
-                    )
-
             if review_reasons:
-                rec["Category_Match_Status"] = "Needs_Manual_Review"
                 rec["Validation_Status"] = "Needs_Review"
                 
                 review_item = {
                     "Case_ID": rec.get("Case_ID"),
                     "Google_Place_ID": rec.get("Google_Place_ID"),
                     "Business_Name": name,
-                    "Town": rec.get("Town"),
+                    "Town_ID": rec.get("Town_ID"),
                     "SME_Category": rec.get("SME_Category"),
                     "Review_Reasons": " | ".join(review_reasons),
                     "Validation_Status": "Needs_Review"
                 }
                 review_queue.append(review_item)
 
-                # Flag non-tourism exclusion keywords as Excluded, others stay in raw
                 if matched_keywords:
                     rec["Validation_Status"] = "Excluded"
                 else:
