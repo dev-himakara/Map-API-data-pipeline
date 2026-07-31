@@ -19,18 +19,18 @@ api:
     max_retries: 3
 
 boundary:
-  source_file: "input/admin_boundaries/lka_admbnda_adm4_gn.shp"
+  source_file: "input/admin_boundaries/lka_admin4.geojson"
   source_name: "HDX COD-AB Sri Lanka ADM4 / Survey Department of Sri Lanka"
   dataset_version: "USER_MUST_SET_FROM_DOWNLOADED_DATASET"
   source_crs_expected: "EPSG:4326"
   working_crs: "EPSG:5234"  # Sri Lanka Metric Grid (Kandawala)
   field_mapping:
-    gn_pcode: "ADM4_PCODE"
-    gn_name: "ADM4_EN"
-    ds_pcode: "ADM3_PCODE"
-    ds_name: "ADM3_EN"
-    district_pcode: "ADM2_PCODE"
-    district_name: "ADM2_EN"
+    gn_pcode: "adm4_pcode"
+    gn_name: "adm4_name"
+    ds_pcode: "adm3_pcode"
+    ds_name: "adm3_name"
+    district_pcode: "adm2_pcode"
+    district_name: "adm2_name"
   strict_within_predicate: true
   edge_case_handling: "review"
   allow_noncontiguous_cluster: false

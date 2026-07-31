@@ -9,6 +9,15 @@ output/*.csv
 output/*.json
 !output/.gitkeep
 
+# Input administrative boundaries (large geojson/shapefiles)
+input/admin_boundaries/*.geojson
+input/admin_boundaries/*.shp
+input/admin_boundaries/*.dbf
+input/admin_boundaries/*.shx
+input/admin_boundaries/*.prj
+input/admin_boundaries/*.gpkg
+!input/admin_boundaries/.gitkeep
+
 # Logs
 logs/
 *.log

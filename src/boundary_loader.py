@@ -30,13 +30,24 @@ def load_adm4_boundaries(config: Dict[str, Any], logger) -> gpd.GeoDataFrame:
     if gdf.empty or "geometry" not in gdf.columns:
         raise ValueError(f"Boundary file at '{source_path}' contains no features or valid geometries.")
 
+    # Helper for case-insensitive column lookup
+    def get_actual_col(col_name: str) -> Optional[str]:
+        if col_name in gdf.columns:
+            return col_name
+        col_lower = col_name.lower()
+        for c in gdf.columns:
+            if c.lower() == col_lower:
+                return c
+        return None
+
     # Validate mapped P-code columns
     field_map = boundary_cfg.get("field_mapping", {})
-    pcode_col = field_map.get("gn_pcode", "ADM4_PCODE")
+    pcode_target = field_map.get("gn_pcode", "ADM4_PCODE")
+    pcode_col = get_actual_col(pcode_target)
 
-    if pcode_col not in gdf.columns:
+    if not pcode_col:
         raise ValueError(
-            f"Mapped GN P-code column '{pcode_col}' not found in boundary file. "
+            f"Mapped GN P-code column '{pcode_target}' not found in boundary file. "
             f"Available columns: {list(gdf.columns)}"
         )
 
@@ -46,17 +57,17 @@ def load_adm4_boundaries(config: Dict[str, Any], logger) -> gpd.GeoDataFrame:
     mapped_gdf["gn_pcode"] = mapped_gdf[pcode_col].astype(str).str.strip().str.upper()
     mapped_gdf["gn_pcode_orig"] = mapped_gdf[pcode_col].astype(str)
     
-    gn_name_col = field_map.get("gn_name", "ADM4_EN")
-    ds_pcode_col = field_map.get("ds_pcode", "ADM3_PCODE")
-    ds_name_col = field_map.get("ds_name", "ADM3_EN")
-    dist_pcode_col = field_map.get("district_pcode", "ADM2_PCODE")
-    dist_name_col = field_map.get("district_name", "ADM2_EN")
+    gn_name_col = get_actual_col(field_map.get("gn_name", "ADM4_EN")) or get_actual_col("adm4_name")
+    ds_pcode_col = get_actual_col(field_map.get("ds_pcode", "ADM3_PCODE")) or get_actual_col("adm3_pcode")
+    ds_name_col = get_actual_col(field_map.get("ds_name", "ADM3_EN")) or get_actual_col("adm3_name")
+    dist_pcode_col = get_actual_col(field_map.get("district_pcode", "ADM2_PCODE")) or get_actual_col("adm2_pcode")
+    dist_name_col = get_actual_col(field_map.get("district_name", "ADM2_EN")) or get_actual_col("adm2_name")
 
-    mapped_gdf["gn_name"] = mapped_gdf[gn_name_col].astype(str) if gn_name_col in mapped_gdf.columns else ""
-    mapped_gdf["ds_pcode"] = mapped_gdf[ds_pcode_col].astype(str) if ds_pcode_col in mapped_gdf.columns else ""
-    mapped_gdf["ds_name"] = mapped_gdf[ds_name_col].astype(str) if ds_name_col in mapped_gdf.columns else ""
-    mapped_gdf["district_pcode"] = mapped_gdf[dist_pcode_col].astype(str) if dist_pcode_col in mapped_gdf.columns else ""
-    mapped_gdf["district_name"] = mapped_gdf[dist_name_col].astype(str) if dist_name_col in mapped_gdf.columns else ""
+    mapped_gdf["gn_name"] = mapped_gdf[gn_name_col].astype(str) if gn_name_col and gn_name_col in mapped_gdf.columns else ""
+    mapped_gdf["ds_pcode"] = mapped_gdf[ds_pcode_col].astype(str) if ds_pcode_col and ds_pcode_col in mapped_gdf.columns else ""
+    mapped_gdf["ds_name"] = mapped_gdf[ds_name_col].astype(str) if ds_name_col and ds_name_col in mapped_gdf.columns else ""
+    mapped_gdf["district_pcode"] = mapped_gdf[dist_pcode_col].astype(str) if dist_pcode_col and dist_pcode_col in mapped_gdf.columns else ""
+    mapped_gdf["district_name"] = mapped_gdf[dist_name_col].astype(str) if dist_name_col and dist_name_col in mapped_gdf.columns else ""
 
     logger.info(
         f"Successfully loaded {len(mapped_gdf)} GN features. "
@@ -74,16 +85,29 @@ def load_sampling_frame(path: Path) -> pd.DataFrame:
     df = pd.read_csv(path)
     required_cols = {
         "Town_ID", "Tourism_Location_Label", "District", "DS_Division",
-        "GN_PCODEs", "Boundary_Type", "Boundary_Source", "Search_Buffer_m", "Selected"
+        "Boundary_Type", "Boundary_Source", "Search_Buffer_m", "Selected"
     }
     missing = required_cols - set(df.columns)
     if missing:
         raise ValueError(f"Sampling frame missing required columns: {missing}")
 
-    # Parse GN_PCODEs into Python lists of normalized P-codes
-    df["gn_pcode_list"] = df["GN_PCODEs"].astype(str).apply(
-        lambda s: [p.strip().upper() for p in s.split(";") if p.strip()]
-    )
+    if "GN_Names" not in df.columns and "GN_PCODEs" not in df.columns:
+        raise ValueError("Sampling frame must contain at least 'GN_Names' or 'GN_PCODEs' column.")
+
+    # Parse GN_Names and GN_PCODEs lists
+    if "GN_Names" in df.columns:
+        df["gn_name_list"] = df["GN_Names"].fillna("").astype(str).apply(
+            lambda s: [n.strip() for n in s.split(";") if n.strip()]
+        )
+    else:
+        df["gn_name_list"] = [[] for _ in range(len(df))]
+
+    if "GN_PCODEs" in df.columns:
+        df["gn_pcode_list"] = df["GN_PCODEs"].fillna("").astype(str).apply(
+            lambda s: [p.strip().upper() for p in s.split(";") if p.strip()]
+        )
+    else:
+        df["gn_pcode_list"] = [[] for _ in range(len(df))]
 
     return df
 
@@ -100,7 +124,6 @@ def validate_clusters_are_contiguous(
     if len(component_polygons) <= 1:
         return True
 
-    # Build adjacency graph
     n = len(component_polygons)
     adj = {i: set() for i in range(n)}
     for i in range(n):
@@ -109,7 +132,6 @@ def validate_clusters_are_contiguous(
                 adj[i].add(j)
                 adj[j].add(i)
 
-    # Breadth-first search for connectivity
     visited = set()
     queue = [0]
     visited.add(0)
@@ -137,9 +159,9 @@ def build_location_boundaries(
     logger
 ) -> Tuple[gpd.GeoDataFrame, pd.DataFrame]:
     """
-    Filters ADM4 polygons by GN_PCODEs for each selected Town_ID, dissolves component
-    polygons into single location geometries, validates P-code uniqueness and contiguity,
-    and returns dissolved GeoDataFrame + Metadata DataFrame.
+    Resolves GN_Names or GN_PCODEs for each selected location, filters ADM4 polygons,
+    dissolves component polygons into location geometries, validates contiguity, and
+    exports GeoJSON, metadata CSV, and GN name-to-pcode reference CSV.
     """
     boundary_cfg = config.get("boundary", {})
     working_crs = boundary_cfg.get("working_crs", "EPSG:5234")
@@ -151,10 +173,91 @@ def build_location_boundaries(
     if selected_frame.empty:
         raise ValueError("No locations selected (Selected == 'Yes') in sampling frame.")
 
-    # 1. Validate GN P-code presence in ADM4 dataset
+    # Build lookup mappings for automatic GN_Names resolution
     all_dataset_pcodes = set(adm4_gdf["gn_pcode"])
-    all_selected_pcodes: Dict[str, str] = {}  # pcode -> town_id mapping for duplicate detection
+    resolved_name_records = []
 
+    # Process each location to get resolved P-codes list
+    location_resolved_pcodes: Dict[str, List[str]] = {}
+
+    for idx, row in selected_frame.iterrows():
+        t_id = row["Town_ID"]
+        district = str(row["District"]).strip()
+        ds_div = str(row["DS_Division"]).strip()
+        
+        pcodes_input = row.get("gn_pcode_list", [])
+        names_input = row.get("gn_name_list", [])
+
+        final_pcodes = []
+
+        if pcodes_input:
+            final_pcodes = pcodes_input
+        elif names_input:
+            # Resolve GN names to P-codes automatically using ADM4 dataset
+            for input_name in names_input:
+                name_clean = input_name.strip().lower()
+                
+                # Match by gn_name
+                matches = adm4_gdf[adm4_gdf["gn_name"].str.strip().str.lower() == name_clean]
+                
+                # Disambiguate by District and DS Division if multiple matches exist
+                if len(matches) > 1 or (not matches.empty and district):
+                    ds_matches = matches[
+                        matches["ds_name"].str.strip().str.lower().str.contains(ds_div.lower(), regex=False) |
+                        matches["district_name"].str.strip().str.lower().str.contains(district.lower(), regex=False)
+                    ]
+                    if not ds_matches.empty:
+                        matches = ds_matches
+
+                if matches.empty:
+                    # Provide helpful error listing available GN names in that DS division
+                    ds_gn_names = adm4_gdf[
+                        adm4_gdf["ds_name"].str.strip().str.lower().str.contains(ds_div.lower(), regex=False)
+                    ]["gn_name"].unique().tolist() if ds_div else []
+
+                    raise ValueError(
+                        f"Could not resolve GN Division name '{input_name}' for Location '{t_id}' "
+                        f"(District: '{district}', DS Division: '{ds_div}').\n"
+                        f"Available GN names in DS Division '{ds_div}': {ds_gn_names[:20]}"
+                    )
+
+                matched_row = matches.iloc[0]
+                matched_pcode = matched_row["gn_pcode"]
+                matched_name = matched_row["gn_name"]
+
+                final_pcodes.append(matched_pcode)
+
+                logger.info(f"Resolved GN Name '{input_name}' -> P-code '{matched_pcode}' ({matched_name}, DS: {matched_row['ds_name']}, District: {matched_row['district_name']})")
+                
+                resolved_name_records.append({
+                    "Town_ID": t_id,
+                    "Tourism_Location_Label": row["Tourism_Location_Label"],
+                    "District": district,
+                    "DS_Division": ds_div,
+                    "Input_GN_Name": input_name,
+                    "Resolved_GN_PCODE": matched_pcode,
+                    "Resolved_GN_Name": matched_name,
+                    "ADM3_DS_Name": matched_row["ds_name"],
+                    "ADM2_District_Name": matched_row["district_name"]
+                })
+        else:
+            raise ValueError(f"Location '{t_id}' in sampling frame has neither GN_PCODEs nor GN_Names specified.")
+
+        location_resolved_pcodes[t_id] = final_pcodes
+        selected_frame.at[idx, "gn_pcode_list"] = final_pcodes
+
+    # Save resolved GN name reference table if names were used
+    output_dir = Path("output")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if resolved_name_records:
+        resolved_ref_df = pd.DataFrame(resolved_name_records)
+        resolved_ref_path = output_dir / "gn_name_to_pcode_reference.csv"
+        resolved_ref_df.to_csv(resolved_ref_path, index=False)
+        logger.info(f"Exported GN name-to-pcode reference table to: {resolved_ref_path}")
+
+    # Validate GN P-code presence and uniqueness
+    all_selected_pcodes: Dict[str, str] = {}
     missing_pcodes = []
     duplicate_assignments = []
 

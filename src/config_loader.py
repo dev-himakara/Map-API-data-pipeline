@@ -14,7 +14,8 @@ class TownSamplingRecord(BaseModel):
     Tourism_Location_Label: str
     District: str
     DS_Division: str
-    GN_PCODEs: str
+    GN_Names: Optional[str] = ""
+    GN_PCODEs: Optional[str] = ""
     Boundary_Type: str
     Boundary_Source: str
     Search_Buffer_m: float
@@ -72,14 +73,17 @@ class ConfigLoader:
 
         df = pd.read_csv(path)
         
-        # Check required new schema columns
+        # Check required schema columns (GN_Names or GN_PCODEs required)
         required_cols = {
             "Town_ID", "Tourism_Location_Label", "District", "DS_Division",
-            "GN_PCODEs", "Boundary_Type", "Boundary_Source", "Search_Buffer_m", "Selected"
+            "Boundary_Type", "Boundary_Source", "Search_Buffer_m", "Selected"
         }
         missing = required_cols - set(df.columns)
         if missing:
-            raise ValueError(f"town_sampling_frame.csv missing required GN schema columns: {missing}")
+            raise ValueError(f"town_sampling_frame.csv missing required schema columns: {missing}")
+
+        if "GN_Names" not in df.columns and "GN_PCODEs" not in df.columns:
+            raise ValueError("town_sampling_frame.csv must contain at least 'GN_Names' or 'GN_PCODEs' column.")
 
         records = []
         for idx, row in df.iterrows():
@@ -89,7 +93,8 @@ class ConfigLoader:
                     Tourism_Location_Label=str(row["Tourism_Location_Label"]).strip(),
                     District=str(row["District"]).strip(),
                     DS_Division=str(row["DS_Division"]).strip(),
-                    GN_PCODEs=str(row["GN_PCODEs"]).strip(),
+                    GN_Names=str(row.get("GN_Names", "")).strip() if pd.notna(row.get("GN_Names")) else "",
+                    GN_PCODEs=str(row.get("GN_PCODEs", "")).strip() if pd.notna(row.get("GN_PCODEs")) else "",
                     Boundary_Type=str(row["Boundary_Type"]).strip(),
                     Boundary_Source=str(row["Boundary_Source"]).strip(),
                     Search_Buffer_m=float(row["Search_Buffer_m"]),

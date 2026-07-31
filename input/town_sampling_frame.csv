@@ -1,6 +1,3 @@
-Town_ID,Tourism_Location_Label,District,DS_Division,GN_PCODEs,Boundary_Type,Boundary_Source,Search_Buffer_m,Selected,Notes
-T001,Mirissa,Matara,Weligama,LK4001,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Mirissa tourism area represented by official GN division
-T002,Hikkaduwa_Tourism_Area,Galle,Hikkaduwa,LK4002;LK4003,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,750,Yes,Tourism destination spans two contiguous GN divisions
-T003,Unawatuna,Galle,Habaraduwa,LK4004,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Unawatuna beach tourism zone
-T004,Galle_Fort,Galle,Galle Four Gravets,LK4005,Single_GN_Division,HDX COD-AB ADM4 / Survey Department of Sri Lanka,300,Yes,Galle Fort heritage tourism precinct
-T005,Kandy_Town,Kandy,Kandy Four Gravets,LK4006;LK4007,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Central Kandy city tourism area
+Town_ID,Tourism_Location_Label,District,DS_Division,GN_Names,GN_PCODEs,Boundary_Type,Boundary_Source,Search_Buffer_m,Selected,Notes
+T001,Mirissa,Matara,Weligama,Mirissa South 1;Mirissa South 2;Mirissa North,,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Mirissa beach tourism area
+T002,Hikkaduwa_Tourism_Area,Galle,Hikkaduwa,Hikkaduwa Central;Hikkaduwa West;Hikkaduwa Nagarikaya,,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,750,Yes,Hikkaduwa beach tourism zone
