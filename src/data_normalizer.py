@@ -1,5 +1,6 @@
 from typing import Dict, Any, List
 from datetime import datetime
+import pandas as pd
 
 from src.config_loader import TownRecord, CategoryQueryRecord
 
@@ -21,6 +22,10 @@ class DataNormalizer:
         places = raw_response.get("places", [])
         normalized_records = []
 
+        t_id = town_rec.get("Town_ID") if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "Town_ID", "")
+        t_label = town_rec.get("Tourism_Location_Label", town_rec.get("Town", "")) if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "Tourism_Location_Label", getattr(town_rec, "Town", ""))
+        t_dist = town_rec.get("District") if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "District", "")
+
         for place in places:
             place_id = place.get("id", "")
             if not place_id:
@@ -37,9 +42,10 @@ class DataNormalizer:
                 "Case_ID": "",  # Formatted later after deduplication and ordering
                 "Collection_Run_ID": self.run_id,
                 "Collection_Date": self.collection_date,
-                "District": town_rec.District,
-                "Town": town_rec.Town,
-                "Town_ID": town_rec.Town_ID,
+                "District": t_dist,
+                "Tourism_Location_Label": t_label,
+                "Town": t_label,
+                "Town_ID": t_id,
                 "SME_Category": cat_rec.SME_Category,
                 "Google_Place_ID": place_id,
                 "Business_Name": business_name,
@@ -73,6 +79,10 @@ class DataNormalizer:
         places = raw_response.get("places", [])
         bus_stations = []
 
+        t_id = town_rec.get("Town_ID") if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "Town_ID", "")
+        t_label = town_rec.get("Tourism_Location_Label", town_rec.get("Town", "")) if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "Tourism_Location_Label", getattr(town_rec, "Town", ""))
+        t_dist = town_rec.get("District") if isinstance(town_rec, (dict, pd.Series)) else getattr(town_rec, "District", "")
+
         for place in places:
             place_id = place.get("id", "")
             if not place_id:
@@ -86,9 +96,9 @@ class DataNormalizer:
             lon = location.get("longitude", None)
 
             station = {
-                "Town_ID": town_rec.Town_ID,
-                "Town": town_rec.Town,
-                "District": town_rec.District,
+                "Town_ID": t_id,
+                "Tourism_Location_Label": t_label,
+                "District": t_dist,
                 "Bus_Station_Place_ID": place_id,
                 "Bus_Station_Name": station_name,
                 "Formatted_Address": place.get("formattedAddress", ""),

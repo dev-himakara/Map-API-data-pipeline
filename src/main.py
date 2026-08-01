@@ -424,17 +424,23 @@ def validate_data():
     pd.DataFrame(cleaned_records).to_csv(cleaned_csv_path, index=False)
     pd.DataFrame(review_queue).to_csv(review_csv_path, index=False)
 
+    def safe_read_csv(p: Path) -> List[Dict[str, Any]]:
+        if p.exists() and p.stat().st_size > 0:
+            try:
+                return pd.read_csv(p).to_dict(orient="records")
+            except Exception:
+                return []
+        return []
+
     # Load candidate raw records for report metrics
-    raw_cand_path = output_dir / "google_places_candidates_raw.csv"
-    raw_candidates = pd.read_csv(raw_cand_path).to_dict(orient="records") if raw_cand_path.exists() else []
+    raw_candidates = safe_read_csv(output_dir / "google_places_candidates_raw.csv")
+    inside_recs = safe_read_csv(output_dir / "inside_selected_boundaries.csv")
+    outside_recs = safe_read_csv(output_dir / "outside_selected_boundaries.csv")
+    edge_recs = safe_read_csv(output_dir / "boundary_edge_review.csv")
+    invalid_recs = safe_read_csv(output_dir / "invalid_coordinate_candidates.csv")
 
-    inside_recs = pd.read_csv(output_dir / "inside_selected_boundaries.csv").to_dict(orient="records") if (output_dir / "inside_selected_boundaries.csv").exists() else []
-    outside_recs = pd.read_csv(output_dir / "outside_selected_boundaries.csv").to_dict(orient="records") if (output_dir / "outside_selected_boundaries.csv").exists() else []
-    edge_recs = pd.read_csv(output_dir / "boundary_edge_review.csv").to_dict(orient="records") if (output_dir / "boundary_edge_review.csv").exists() else []
-    invalid_recs = pd.read_csv(output_dir / "invalid_coordinate_candidates.csv").to_dict(orient="records") if (output_dir / "invalid_coordinate_candidates.csv").exists() else []
-
-    search_params_df = pd.read_csv("output/location_search_parameters.csv") if Path("output/location_search_parameters.csv").exists() else None
-    boundary_meta_df = pd.read_csv("output/selected_tourism_location_boundary_metadata.csv") if Path("output/selected_tourism_location_boundary_metadata.csv").exists() else None
+    search_params_df = pd.read_csv("output/location_search_parameters.csv") if (Path("output/location_search_parameters.csv").exists() and Path("output/location_search_parameters.csv").stat().st_size > 0) else None
+    boundary_meta_df = pd.read_csv("output/selected_tourism_location_boundary_metadata.csv") if (Path("output/selected_tourism_location_boundary_metadata.csv").exists() and Path("output/selected_tourism_location_boundary_metadata.csv").stat().st_size > 0) else None
 
     report_gen = ReportGenerator()
     report_path = report_gen.generate_quality_report(

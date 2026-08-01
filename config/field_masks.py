@@ -18,8 +18,7 @@ PLACES_NEARBY_SEARCH_MASK = (
     "places.primaryType,"
     "places.types,"
     "places.rating,"
-    "places.userRatingCount,"
-    "nextPageToken"
+    "places.userRatingCount"
 )
 
 # Minimal field mask if rating/userRatingCount are omitted to reduce cost
@@ -29,8 +28,7 @@ PLACES_NEARBY_SEARCH_BASIC_MASK = (
     "places.formattedAddress,"
     "places.location,"
     "places.primaryType,"
-    "places.types,"
-    "nextPageToken"
+    "places.types"
 )
 
 # Field mask for transit / bus station search

@@ -97,7 +97,7 @@ class GooglePlacesClient:
             self.logger.info(f"Fetching page {page_count} for Town={town_id}, Category={category} using nextPageToken...")
             time.sleep(2.0)  # Wait for page token activation
             
-            page_payload = {"pageToken": next_page_token}
+            page_payload = {**payload, "pageToken": next_page_token}
             try:
                 page_response = self._make_post_request(self.nearby_url, headers, page_payload)
                 self.live_request_count += 1
