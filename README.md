@@ -141,27 +141,51 @@ tourism_sme_collector/
 Run commands step-by-step using the CLI:
 
 ```bash
-# 1. Validate boundary files and GN P-codes
+# 1. Validate input sampling frame CSV and category query templates
+python -m src.main validate-inputs
+
+# 2. Validate boundary shapefile and GN P-code mappings
 python -m src.main validate-boundaries
 
-# 2. Generate location search parameters and dissolved polygons
+# 3. Generate dissolved location polygons & search parameters
 python -m src.main prepare-locations
 
-# 3. Preview harvesting plan (Dry-Run mode: 0 API requests)
+# 4. Preview harvesting plan (Dry-Run mode: 0 API requests)
 python -m src.main collect --dry-run
 
-# 4. Execute candidate harvesting (Uses local cache automatically)
+# 5. Execute live candidate harvesting (Uses local cache automatically)
 python -m src.main collect --yes
 
-# 5. Process candidate point-in-polygon spatial classification & spatial features
+# (Optional) Harvest for a single town or category only:
+# python -m src.main collect --town-id T001 --category Accommodation --yes
+
+# 6. Process candidate point-in-polygon spatial classification & spatial features
 python -m src.main process
 
-# 6. Run data cleaning, generate quality reports, AND build baseline feature tables
+# 7. Run data cleaning, generate quality reports, and auto-aggregate baseline features
 python -m src.main validate-data
 
-# 7. Run automated test suite
+# 8. (Optional) Run/Re-run baseline feature aggregation stage independently
+python -m src.main aggregate-baseline
+
+# 9. Run complete automated test suite
 python -m pytest
 ```
+
+---
+
+## 💻 Full CLI Command Reference Table
+
+| Step | Command | Description | Useful Flags / Options |
+|---|---|---|---|
+| **1** | `python -m src.main validate-inputs` | Validates schema of `town_sampling_frame.csv` and `category_queries.csv`. | N/A |
+| **2** | `python -m src.main validate-boundaries` | Validates ADM4 boundary shapefile, CRS projection, and mapped P-codes. | N/A |
+| **3** | `python -m src.main prepare-locations` | Dissolves GN boundaries into location polygons and computes interior search coordinates and radii. | N/A |
+| **4** | `python -m src.main collect` | Harvests candidate SMEs from Google Places API (New) & OpenStreetMap Overpass API. | `--dry-run` (Preview plan)<br>`--yes` / `-y` (Auto-confirm)<br>`--town-id T001` (Filter location)<br>`--category Accommodation` (Filter category)<br>`--no-resume` (Bypass cache) |
+| **5** | `python -m src.main process` | Runs spatial point-in-polygon classification, 2km/5km competitor counting, bus distance, & main road distance. | N/A |
+| **6** | `python -m src.main validate-data` | Runs data quality cleaning rules, produces JSON report, and automatically executes `aggregate-baseline`. | N/A |
+| **7** | `python -m src.main aggregate-baseline` | Aggregates cleaned business records into zone-level baseline profiles (`(Location_ID, SME_Category)`). | N/A |
+| **8** | `python -m pytest` | Runs automated test suite (19 unit tests). | `-v` (Verbose) |
 
 ---
 
