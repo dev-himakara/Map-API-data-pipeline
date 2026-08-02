@@ -76,3 +76,35 @@ validation:
     - "court"
     - "post office"
     - "telecom"
+
+baseline_aggregation:
+  canonical_categories:
+    - Accommodation
+    - Food_Beverage
+    - Activity_Tour
+    - Wellness
+    - Retail_Handicrafts
+  quality_thresholds:
+    good_min_count: 10
+    limited_min_count: 5
+  output_files:
+    baseline_features: "output/location_category_baseline_features.csv"
+    feature_grid: "output/location_category_feature_grid.csv"
+    data_dictionary: "output/location_category_baseline_features_data_dictionary.csv"
+    summary_report: "output/location_category_aggregation_summary.md"
+  column_mapping:
+    business_id: "Google_Place_ID"
+    location_id: "Town_ID"
+    location_name: "Tourism_Location_Label"
+    district_name: "District"
+    sme_category: "SME_Category"
+    latitude: "Latitude"
+    longitude: "Longitude"
+    competitors_2km: "Same_Type_Competitor_Count_2km"
+    competitors_5km: "Same_Type_Competitor_Count_5km"
+    bus_distance: "Distance_to_Bus_Station_m"
+    road_distance: "Distance_to_Main_Road_m"
+    rating: "Google_Rating"
+    review_count: "Google_Review_Count"
+    spatial_classification: "Spatial_Classification"
+

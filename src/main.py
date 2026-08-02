@@ -23,8 +23,14 @@ from src.competitor_calculator import CompetitorCalculator
 from src.road_distance_calculator import RoadDistanceCalculator
 from src.validator import DataValidator
 from src.report_generator import ReportGenerator
+from src.baseline_aggregator import (
+    build_location_category_baseline_features,
+    generate_data_dictionary,
+    generate_summary_report
+)
 
 app = typer.Typer(help="Tourism SME Location Data Collection Pipeline CLI with Authoritative GN Boundaries")
+
 console = Console()
 logger = setup_logger()
 
@@ -462,6 +468,84 @@ def validate_data():
     console.print(f"[bold green][OK] Created {review_csv_path}[/bold green] ({len(review_queue)} flagged records)")
     console.print(f"[bold green][OK] Created {report_path}[/bold green]")
 
+    # Run location-category baseline feature aggregation stage
+    aggregate_baseline()
+
+
+@app.command()
+def aggregate_baseline():
+    """Aggregates cleaned focal business records into location-category baseline feature tables."""
+    console.print("[bold blue]Running Location-Category Baseline Feature Aggregation Stage...[/bold blue]")
+    loader = ConfigLoader()
+    output_dir = Path("output")
+    cleaned_csv_path = output_dir / "location_level_sme_cases_cleaned.csv"
+
+    if not cleaned_csv_path.exists():
+        console.print("[bold red]ERROR:[/bold red] Cleaned CSV output file not found. Run 'python -m src.main validate-data' first.")
+        sys.exit(1)
+
+    final_df = pd.read_csv(cleaned_csv_path)
+
+    # Load location boundary metadata or GeoJSON if available
+    loc_meta_df = None
+    meta_path = output_dir / "selected_tourism_location_boundary_metadata.csv"
+    if meta_path.exists() and meta_path.stat().st_size > 0:
+        loc_meta_df = pd.read_csv(meta_path)
+    else:
+        geojson_path = output_dir / "selected_tourism_location_boundaries.geojson"
+        if geojson_path.exists():
+            loc_meta_df = gpd.read_file(geojson_path)
+
+    district_code_map = loader.category_mapping.get("district_codes", {})
+
+    try:
+        observed_df, full_grid_df = build_location_category_baseline_features(
+            final_business_df=final_df,
+            location_meta_df=loc_meta_df,
+            config=loader.settings,
+            district_code_map=district_code_map
+        )
+
+        cfg_agg = loader.settings.get("baseline_aggregation", {})
+        cfg_files = cfg_agg.get("output_files", {})
+
+        baseline_path = Path(cfg_files.get("baseline_features", "output/location_category_baseline_features.csv"))
+        grid_path = Path(cfg_files.get("feature_grid", "output/location_category_feature_grid.csv"))
+        dict_path = Path(cfg_files.get("data_dictionary", "output/location_category_baseline_features_data_dictionary.csv"))
+        summary_path = Path(cfg_files.get("summary_report", "output/location_category_aggregation_summary.md"))
+
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        observed_df.to_csv(baseline_path, index=False)
+        full_grid_df.to_csv(grid_path, index=False)
+
+        # Generate Data Dictionary
+        data_dict_df = generate_data_dictionary()
+        data_dict_df.to_csv(dict_path, index=False)
+
+        # Generate Summary Report
+        unique_elig_count = len(final_df[final_df.get("Spatial_Classification", "") == "Inside_Boundary"].drop_duplicates(subset=["Google_Place_ID"]))
+        summary_md = generate_summary_report(
+            source_path=str(cleaned_csv_path),
+            source_row_count=len(final_df),
+            unique_eligible_count=unique_elig_count,
+            observed_df=observed_df,
+            full_grid_df=full_grid_df,
+            removed_duplicates=0,
+            warnings=[]
+        )
+        with open(summary_path, "w", encoding="utf-8") as f:
+            f.write(summary_md)
+
+        console.print(f"[bold green][OK] Created {baseline_path}[/bold green] ({len(observed_df)} observed location-category rows)")
+        console.print(f"[bold green][OK] Created {grid_path}[/bold green] ({len(full_grid_df)} full grid rows)")
+        console.print(f"[bold green][OK] Created {dict_path}[/bold green] ({len(data_dict_df)} data dictionary definitions)")
+        console.print(f"[bold green][OK] Created {summary_path}[/bold green]")
+
+    except Exception as e:
+        console.print(f"[bold red]Baseline Aggregation Failed:[/bold red] {e}")
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     app()
+
