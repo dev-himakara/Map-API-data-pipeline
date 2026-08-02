@@ -344,15 +344,19 @@ def process():
         raw_candidates, location_boundaries_gdf, adm4_gdf
     )
 
-    output_dir = Path("output")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    intermediates_dir = Path("output/intermediates")
+    intermediates_dir.mkdir(parents=True, exist_ok=True)
 
-    # Export Candidate Tables
-    pd.DataFrame(all_candidates_raw).to_csv(output_dir / "google_places_candidates_raw.csv", index=False)
-    pd.DataFrame(inside_recs).to_csv(output_dir / "inside_selected_boundaries.csv", index=False)
-    pd.DataFrame(outside_recs).to_csv(output_dir / "outside_selected_boundaries.csv", index=False)
-    pd.DataFrame(edge_recs).to_csv(output_dir / "boundary_edge_review.csv", index=False)
-    pd.DataFrame(invalid_recs).to_csv(output_dir / "invalid_coordinate_candidates.csv", index=False)
+    # Export Candidate Tables (Intermediate files)
+    pd.DataFrame(all_candidates_raw).to_csv(intermediates_dir / "google_places_candidates_raw.csv", index=False)
+    pd.DataFrame(inside_recs).to_csv(intermediates_dir / "inside_selected_boundaries.csv", index=False)
+    pd.DataFrame(outside_recs).to_csv(intermediates_dir / "outside_selected_boundaries.csv", index=False)
+
+    # Save diagnostic review files only if non-empty
+    if edge_recs:
+        pd.DataFrame(edge_recs).to_csv(intermediates_dir / "boundary_edge_review.csv", index=False)
+    if invalid_recs:
+        pd.DataFrame(invalid_recs).to_csv(intermediates_dir / "invalid_coordinate_candidates.csv", index=False)
 
     console.print(f"- Inside Boundaries (Focal Candidates): [bold green]{len(inside_recs)}[/bold green]")
     console.print(f"- Outside Boundaries (Market Context): [bold yellow]{len(outside_recs)}[/bold yellow]")
@@ -392,8 +396,8 @@ def process():
             if dist_m is None:
                 rec["Notes"] = (str(rec.get("Notes", "")) + " | No qualifying OSM main road segment found").strip(" | ")
 
-    # Save Focal SME Cases Raw CSV
-    raw_csv_path = output_dir / "location_level_sme_cases_raw.csv"
+    # Save Focal SME Cases Raw CSV into intermediates
+    raw_csv_path = intermediates_dir / "location_level_sme_cases_raw.csv"
     pd.DataFrame(unique_focal_cases).to_csv(raw_csv_path, index=False)
     
     console.print(f"[bold green][OK] Created {raw_csv_path}[/bold green] ({len(unique_focal_cases)} focal SME cases)")
@@ -404,7 +408,10 @@ def validate_data():
     """Runs data cleaning rules, generates review queue, and produces quality report JSON."""
     console.print("[bold blue]Running data validation and quality report generation...[/bold blue]")
     loader = ConfigLoader()
-    raw_csv_path = Path("output/location_level_sme_cases_raw.csv")
+    intermediates_dir = Path("output/intermediates")
+    raw_csv_path = intermediates_dir / "location_level_sme_cases_raw.csv"
+    if not raw_csv_path.exists():
+        raw_csv_path = Path("output/location_level_sme_cases_raw.csv")
 
     if not raw_csv_path.exists():
         console.print("[bold red]ERROR:[/bold red] Raw CSV output file not found. Run 'python -m src.main process' first.")
@@ -425,12 +432,19 @@ def validate_data():
 
     output_dir = Path("output")
     cleaned_csv_path = output_dir / "location_level_sme_cases_cleaned.csv"
-    review_csv_path = output_dir / "review_queue.csv"
-
+    
     pd.DataFrame(cleaned_records).to_csv(cleaned_csv_path, index=False)
-    pd.DataFrame(review_queue).to_csv(review_csv_path, index=False)
 
-    def safe_read_csv(p: Path) -> List[Dict[str, Any]]:
+    # Save review queue only if non-empty
+    if review_queue:
+        review_csv_path = intermediates_dir / "review_queue.csv"
+        pd.DataFrame(review_queue).to_csv(review_csv_path, index=False)
+        console.print(f"[bold green][OK] Created {review_csv_path}[/bold green] ({len(review_queue)} flagged records)")
+
+    def safe_read_csv(filename: str) -> List[Dict[str, Any]]:
+        p_inter = intermediates_dir / filename
+        p_root = output_dir / filename
+        p = p_inter if p_inter.exists() else p_root
         if p.exists() and p.stat().st_size > 0:
             try:
                 return pd.read_csv(p).to_dict(orient="records")
@@ -439,11 +453,12 @@ def validate_data():
         return []
 
     # Load candidate raw records for report metrics
-    raw_candidates = safe_read_csv(output_dir / "google_places_candidates_raw.csv")
-    inside_recs = safe_read_csv(output_dir / "inside_selected_boundaries.csv")
-    outside_recs = safe_read_csv(output_dir / "outside_selected_boundaries.csv")
-    edge_recs = safe_read_csv(output_dir / "boundary_edge_review.csv")
-    invalid_recs = safe_read_csv(output_dir / "invalid_coordinate_candidates.csv")
+    raw_candidates = safe_read_csv("google_places_candidates_raw.csv")
+    inside_recs = safe_read_csv("inside_selected_boundaries.csv")
+    outside_recs = safe_read_csv("outside_selected_boundaries.csv")
+    edge_recs = safe_read_csv("boundary_edge_review.csv")
+    invalid_recs = safe_read_csv("invalid_coordinate_candidates.csv")
+
 
     search_params_df = pd.read_csv("output/location_search_parameters.csv") if (Path("output/location_search_parameters.csv").exists() and Path("output/location_search_parameters.csv").stat().st_size > 0) else None
     boundary_meta_df = pd.read_csv("output/selected_tourism_location_boundary_metadata.csv") if (Path("output/selected_tourism_location_boundary_metadata.csv").exists() and Path("output/selected_tourism_location_boundary_metadata.csv").stat().st_size > 0) else None

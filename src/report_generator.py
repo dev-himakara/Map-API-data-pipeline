@@ -7,9 +7,10 @@ import pandas as pd
 class ReportGenerator:
     """Generates collection logs and comprehensive JSON data quality reports with GN boundary metrics."""
 
-    def __init__(self, output_dir: Path = Path("output")):
+    def __init__(self, output_dir: Path = Path("output/logs")):
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
+
 
     def generate_quality_report(
         self,

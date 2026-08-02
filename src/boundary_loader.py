@@ -247,14 +247,15 @@ def build_location_boundaries(
         selected_frame.at[idx, "gn_pcode_list"] = final_pcodes
 
     # Save resolved GN name reference table if names were used
-    output_dir = Path("output")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    intermediates_dir = Path("output/intermediates")
+    intermediates_dir.mkdir(parents=True, exist_ok=True)
 
     if resolved_name_records:
         resolved_ref_df = pd.DataFrame(resolved_name_records)
-        resolved_ref_path = output_dir / "gn_name_to_pcode_reference.csv"
+        resolved_ref_path = intermediates_dir / "gn_name_to_pcode_reference.csv"
         resolved_ref_df.to_csv(resolved_ref_path, index=False)
         logger.info(f"Exported GN name-to-pcode reference table to: {resolved_ref_path}")
+
 
     # Validate GN P-code presence and uniqueness
     all_selected_pcodes: Dict[str, str] = {}
