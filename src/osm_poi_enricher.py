@@ -11,6 +11,7 @@ import yaml
 
 from src.utils import haversine_distance
 from src.osm_harvest_client import OSMHarvestClient
+from src.geojson_exporter import GeoJSONExporter
 
 
 def load_osm_source(
@@ -767,11 +768,20 @@ def export_osm_poi_enriched_outputs(
     dss_lookup_df.to_csv(p_lookup, index=False)
 
     data_dict_df = generate_osm_data_dictionary()
-    data_dict_df.to_csv(p_dict, index=False)
+    # Export single unified GeoJSON file
+    p_geojson = output_dir / "tourism_sme_poi_unified_spatial_dataset.geojson"
+    GeoJSONExporter.export_unified_geojson(
+        enriched_business_df=enriched_df,
+        poi_master_df=poi_master_df,
+        dss_lookup_df=dss_lookup_df,
+        boundaries_geojson_path=output_dir / "selected_tourism_location_boundaries.geojson",
+        output_path=p_geojson
+    )
 
     return {
         "poi_master": p_master,
         "business_enriched": p_business,
         "dss_lookup": p_lookup,
-        "data_dictionary": p_dict
+        "data_dictionary": p_dict,
+        "unified_geojson": p_geojson
     }

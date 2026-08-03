@@ -706,6 +706,7 @@ def enrich_osm_poi(
     console.print(f"[bold green][OK] Created {paths['business_enriched']}[/bold green] ({len(enriched_with_sz)} enriched businesses)")
     console.print(f"[bold green][OK] Created {paths['dss_lookup']}[/bold green] ({len(dss_lookup_df)} DSS lookup rows)")
     console.print(f"[bold green][OK] Created {paths['data_dictionary']}[/bold green]")
+    console.print(f"[bold green][OK] Created {paths['unified_geojson']}[/bold green] (Single Unified GeoJSON Spatial Dataset)")
     console.print(f"[bold green][OK] Created {summary_path}[/bold green]")
 
 
