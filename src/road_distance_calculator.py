@@ -9,12 +9,12 @@ from src.utils import haversine_distance
 class RoadDistanceCalculator:
     """
     Calculates shortest metric distance from each business to nearest main road
-    using OpenStreetMap road geometries, Shapely, and Sri Lanka Projected CRS (EPSG:5235).
+    using OpenStreetMap road geometries, Shapely, and Sri Lanka Projected CRS (EPSG:5234).
     """
 
-    def __init__(self, projected_crs: str = "EPSG:5235"):
+    def __init__(self, projected_crs: str = "EPSG:5234"):
         self.projected_crs = projected_crs
-        # Transformer from WGS84 (EPSG:4326) to Sri Lanka Metric Grid (EPSG:5235)
+        # Transformer from WGS84 (EPSG:4326) to Sri Lanka Metric Grid (EPSG:5234)
         self.transformer = pyproj.Transformer.from_crs("EPSG:4326", projected_crs, always_xy=True)
 
     def parse_osm_roads_to_lines(self, overpass_json: Dict[str, Any]) -> List[sg.LineString]:

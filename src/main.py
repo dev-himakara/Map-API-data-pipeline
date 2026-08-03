@@ -28,6 +28,16 @@ from src.baseline_aggregator import (
     generate_data_dictionary,
     generate_summary_report
 )
+from src.osm_harvest_client import OSMHarvestClient
+from src.osm_poi_enricher import (
+    load_osm_source,
+    build_temporary_poi_master,
+    compute_business_osm_poi_features,
+    build_osm_based_subzones,
+    build_sub_zone_dss_lookup_osm,
+    export_osm_poi_enriched_outputs
+)
+from src.osm_validator_reporter import OSMValidatorReporter
 
 app = typer.Typer(help="Tourism SME Location Data Collection Pipeline CLI with Authoritative GN Boundaries")
 
@@ -559,6 +569,144 @@ def aggregate_baseline():
     except Exception as e:
         console.print(f"[bold red]Baseline Aggregation Failed:[/bold red] {e}")
         sys.exit(1)
+
+
+@app.command()
+def enrich_osm_poi(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview planned OSM queries without calling Overpass API."),
+    locations: str = typer.Option(None, "--locations", help="Comma-separated list of Location_IDs to process."),
+    force_refresh_osm: bool = typer.Option(False, "--force-refresh-osm", help="Bypass local OSM cache and force fresh API queries."),
+    osm_source_mode: str = typer.Option("overpass", "--osm-source-mode", help="OSM data source mode: 'overpass' or 'local_extract'.")
+):
+    """Harvests OpenStreetMap (OSM) POIs, builds permanent POI master, computes business-level spatial features, and derives sub-zones for Tier 2 DSS."""
+    console.print("\n[bold cyan]=== STARTING OPENSTREETMAP (OSM) POI ENRICHMENT STAGE ===[/bold cyan]")
+    loader = ConfigLoader()
+    output_dir = Path("output")
+
+    # 1. Load Location Search Parameters
+    sp_path = output_dir / "location_search_parameters.csv"
+    if not sp_path.exists():
+        console.print("[yellow]Location search parameters missing. Auto-running prepare-locations...[/yellow]")
+        prepare_locations()
+
+    search_params_df = pd.read_csv(sp_path)
+
+    # 2. Load Cleaned Focal Business Dataset
+    cleaned_csv_path = output_dir / "location_level_sme_cases_cleaned.csv"
+    if not cleaned_csv_path.exists():
+        console.print("[bold red]ERROR:[/bold red] Cleaned focal business dataset missing at output/location_level_sme_cases_cleaned.csv.")
+        console.print("Please run 'python -m src.main validate-data' first.")
+        sys.exit(1)
+
+    focal_df = pd.read_csv(cleaned_csv_path)
+    console.print(f"Loaded [bold green]{len(focal_df)}[/bold green] cleaned focal SME business cases.")
+
+    # Parse location filter if provided
+    loc_list = [loc.strip() for loc in locations.split(",") if loc.strip()] if locations else None
+    if loc_list:
+        console.print(f"Filtering processing to Location IDs: [bold yellow]{loc_list}[/bold yellow]")
+        focal_df = focal_df[focal_df["Town_ID"].astype(str).str.upper().isin(set(loc.upper() for loc in loc_list))].copy()
+        if focal_df.empty:
+            console.print(f"[bold red]ERROR:[/bold red] No focal businesses found matching locations {loc_list}.")
+            sys.exit(1)
+
+    harvest_client = OSMHarvestClient(logger=logger)
+
+    # 3. Harvest or Read Cached Raw OSM POIs
+    console.print(f"Acquiring OSM POI data (Source Mode: [bold cyan]{osm_source_mode}[/bold cyan], Force Refresh: [bold cyan]{force_refresh_osm}[/bold cyan], Dry Run: [bold cyan]{dry_run}[/bold cyan])...")
+    loc_responses = load_osm_source(
+        search_params_df=search_params_df,
+        harvest_client=harvest_client,
+        locations=loc_list,
+        force_refresh=force_refresh_osm,
+        dry_run=dry_run,
+        source_mode=osm_source_mode,
+        logger=logger
+    )
+
+    if dry_run:
+        console.print("\n[bold blue]--dry-run mode active. Overpass query plan generated without live API requests.[/bold blue]")
+        return
+
+    # 4. Build Permanent POI Master Table
+    console.print("Classifying and deduplicating POIs to build permanent OSM POI master table...")
+    poi_master_df = build_temporary_poi_master(
+        location_responses=loc_responses,
+        search_params_df=search_params_df,
+        focal_sme_df=focal_df
+    )
+    console.print(f"Created POI Master Table with [bold green]{len(poi_master_df)}[/bold green] unique ODbL-attributed POIs.")
+
+    # 5. Compute Business-Level OSM POI Features
+    console.print("Computing geodesic distances, count, and diversity features for focal businesses...")
+    enriched_df = compute_business_osm_poi_features(focal_df=focal_df, poi_master_df=poi_master_df, logger=logger)
+
+    # 6. Build Metric Spatial Sub-Zone Clusters for Tier 2 DSS
+    console.print("Running metric spatial KMeans clustering (EPSG:5234) and semantic sub-zone labeling...")
+    working_crs = loader.settings.get("boundary", {}).get("working_crs", "EPSG:5234")
+    enriched_with_sz, subzone_records = build_osm_based_subzones(enriched_df=enriched_df, working_crs=working_crs)
+
+    # 7. Build Tier 2 DSS Lookup Table
+    console.print("Building sub-zone Tier 2 DSS lookup table...")
+    dss_lookup_df = build_sub_zone_dss_lookup_osm(subzone_records=subzone_records)
+
+    # 8. Export All Output Artifacts
+    console.print("Exporting final CSV outputs and data dictionary...")
+    paths = export_osm_poi_enriched_outputs(
+        enriched_df=enriched_with_sz,
+        poi_master_df=poi_master_df,
+        dss_lookup_df=dss_lookup_df
+    )
+
+    # 9. Run Validation Suite & Generate Summary Report
+    validator_reporter = OSMValidatorReporter()
+    val_results = validator_reporter.validate_all(
+        poi_master_df=poi_master_df,
+        enriched_business_df=enriched_with_sz,
+        dss_lookup_df=dss_lookup_df
+    )
+
+    harvest_stats = {
+        "source_mode": osm_source_mode,
+        "live_requests": harvest_client.live_request_count,
+        "cache_hits": harvest_client.cache_hit_count,
+        "failed_requests": harvest_client.failed_request_count
+    }
+
+    summary_md = validator_reporter.generate_summary_report(
+        source_dataset_path=str(cleaned_csv_path),
+        source_row_count=len(focal_df),
+        enriched_row_count=len(enriched_with_sz),
+        poi_master_df=poi_master_df,
+        enriched_business_df=enriched_with_sz,
+        dss_lookup_df=dss_lookup_df,
+        validation_results=val_results,
+        harvest_stats=harvest_stats
+    )
+
+    summary_path = output_dir / "osm_poi_enrichment_run_summary.md"
+    with open(summary_path, "w", encoding="utf-8") as f:
+        f.write(summary_md)
+
+    # 10. Display Summary Table in Console
+    console.print("\n[bold green]=== OSM POI ENRICHMENT COMPLETED SUCCESSFULLY ===[/bold green]")
+    table = Table(title="Validation Suite Results")
+    table.add_column("Check ID", style="cyan")
+    table.add_column("Validation Rule", style="white")
+    table.add_column("Status", style="bold green")
+    table.add_column("Details", style="yellow")
+
+    for res in val_results:
+        status_style = "bold green" if res["Passed"] else "bold red"
+        table.add_row(res["Check_ID"], res["Name"], f"[{status_style}]{res['Status']}[/{status_style}]", res["Details"])
+
+    console.print(table)
+
+    console.print(f"\n[bold green][OK] Created {paths['poi_master']}[/bold green] ({len(poi_master_df)} POIs)")
+    console.print(f"[bold green][OK] Created {paths['business_enriched']}[/bold green] ({len(enriched_with_sz)} enriched businesses)")
+    console.print(f"[bold green][OK] Created {paths['dss_lookup']}[/bold green] ({len(dss_lookup_df)} DSS lookup rows)")
+    console.print(f"[bold green][OK] Created {paths['data_dictionary']}[/bold green]")
+    console.print(f"[bold green][OK] Created {summary_path}[/bold green]")
 
 
 if __name__ == "__main__":

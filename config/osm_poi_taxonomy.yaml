@@ -1,0 +1,175 @@
+# OpenStreetMap (OSM) Tourism POI Taxonomy and Acquisition Configuration
+
+acquisition:
+  source_mode: "overpass"  # "overpass" or "local_extract"
+  local_extract_path: "input/sri_lanka_osm_extract.json"
+  overpass_endpoint: "https://overpass-api.de/api/interpreter"
+  fallback_endpoints:
+    - "https://overpass.kumi.systems/api/interpreter"
+    - "https://overpass.private.coffee/api/interpreter"
+  timeout_seconds: 60
+  location_buffer_m: 2000
+  cache_enabled: true
+  cache_max_age_days: 90
+  max_retries: 3
+  request_delay_seconds: 2.0
+  user_agent: "TourismSMEDataCollector/1.0 (Undergraduate Research Project)"
+
+attribution:
+  data_source: "OpenStreetMap contributors"
+  data_license: "ODbL 1.0"
+  attribution_text: "© OpenStreetMap contributors, available under the Open Database License (ODbL)"
+
+group_priority:
+  - Coastal_Asset
+  - Nature_Asset
+  - Cultural_Attraction
+  - Tourism_Activity
+  - Transport_Access
+  - Visitor_Amenity
+
+subzone_thresholds:
+  beach_strip_max_distance_m: 500.0
+  transport_hub_max_distance_m: 500.0
+  min_businesses_for_clustering: 10
+  cluster_2_max_businesses: 24  # k=2 if 10-24, k=3 if >= 25
+
+taxonomy:
+  Coastal_Asset:
+    Beach:
+      keys:
+        natural: ["beach"]
+    Coastline:
+      keys:
+        natural: ["coastline"]
+    Viewpoint:
+      keys:
+        tourism: ["viewpoint"]
+
+  Nature_Asset:
+    Park:
+      keys:
+        leisure: ["park"]
+    National_Park:
+      keys:
+        boundary: ["national_park"]
+    Forest_Woodland:
+      keys:
+        natural: ["wood"]
+        landuse: ["forest"]
+    Waterfall:
+      keys:
+        natural: ["waterfall"]
+    Nature_Reserve:
+      keys:
+        leisure: ["nature_reserve"]
+        boundary: ["protected_area"]
+    Cave:
+      keys:
+        natural: ["cave_entrance"]
+    Scenic_Viewpoint:
+      keys:
+        tourism: ["viewpoint"]
+
+  Cultural_Attraction:
+    Museum:
+      keys:
+        tourism: ["museum"]
+    Attraction:
+      keys:
+        tourism: ["attraction"]
+    Gallery:
+      keys:
+        tourism: ["gallery", "artwork"]
+    Heritage_Site:
+      wildcard_keys: ["historic"]
+    Religious_Heritage:
+      keys:
+        amenity: ["place_of_worship"]
+    Information_Visitor_Centre:
+      keys:
+        tourism: ["information"]
+    Archaeological_Site:
+      keys:
+        historic: ["archaeological_site"]
+
+  Tourism_Activity:
+    Surfing:
+      keys:
+        sport: ["surfing"]
+    Scuba_Diving:
+      keys:
+        sport: ["scuba_diving"]
+        shop: ["scuba_diving"]
+    Water_Sport:
+      keys:
+        sport: ["kitesurfing", "waterski", "sailing"]
+    Tour_Guide:
+      keys:
+        tourism: ["guide"]
+    Camp_Site:
+      keys:
+        tourism: ["camp_site"]
+    Caravan_Site:
+      keys:
+        tourism: ["caravan_site"]
+    Water_Park:
+      keys:
+        leisure: ["water_park"]
+    Adventure_Activity:
+      keys:
+        tourism: ["activity"]
+
+  Transport_Access:
+    Bus_Station:
+      keys:
+        amenity: ["bus_station"]
+    Bus_Stop:
+      keys:
+        highway: ["bus_stop"]
+        public_transport: ["platform"]
+    Railway_Station:
+      keys:
+        railway: ["station"]
+        public_transport: ["station"]
+    Taxi_Stand:
+      keys:
+        amenity: ["taxi"]
+    Airport_Aerodrome:
+      keys:
+        aeroway: ["aerodrome"]
+    Ferry_Terminal:
+      keys:
+        amenity: ["ferry_terminal"]
+
+  Visitor_Amenity:
+    Restaurant:
+      keys:
+        amenity: ["restaurant"]
+    Cafe:
+      keys:
+        amenity: ["cafe"]
+    Fast_Food:
+      keys:
+        amenity: ["fast_food"]
+    ATM:
+      keys:
+        amenity: ["atm"]
+    Pharmacy:
+      keys:
+        amenity: ["pharmacy"]
+    Convenience_Store:
+      keys:
+        shop: ["convenience"]
+    Mall:
+      keys:
+        shop: ["mall"]
+    Supermarket:
+      keys:
+        shop: ["supermarket"]
+    Toilets:
+      keys:
+        amenity: ["toilets"]
+    Parking:
+      keys:
+        amenity: ["parking"]
