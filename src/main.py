@@ -637,14 +637,39 @@ def enrich_osm_poi(
     )
     console.print(f"Created POI Master Table with [bold green]{len(poi_master_df)}[/bold green] unique ODbL-attributed POIs.")
 
+    # Load Tourism_Tier mapping from sampling frame
+    tourism_tier_map = {}
+    sf_path = loader.input_dir / "town_sampling_frame.csv"
+    if sf_path.exists():
+        try:
+            sf_df = pd.read_csv(sf_path)
+            if "Town_ID" in sf_df.columns and "Tourism_Tier" in sf_df.columns:
+                tourism_tier_map = dict(zip(sf_df["Town_ID"].astype(str), sf_df["Tourism_Tier"].astype(str)))
+        except Exception as e:
+            logger.warning(f"Could not load Tourism_Tier from sampling frame: {e}")
+
+    # Attach Tourism_Tier to focal_df if missing
+    loc_col = "Town_ID" if "Town_ID" in focal_df.columns else "Assigned_Town_ID"
+    if "Tourism_Tier" not in focal_df.columns and loc_col in focal_df.columns:
+        focal_df["Tourism_Tier"] = focal_df[loc_col].astype(str).map(tourism_tier_map).fillna("Active")
+
     # 5. Compute Business-Level OSM POI Features
     console.print("Computing geodesic distances, count, and diversity features for focal businesses...")
-    enriched_df = compute_business_osm_poi_features(focal_df=focal_df, poi_master_df=poi_master_df, logger=logger)
+    enriched_df = compute_business_osm_poi_features(
+        focal_df=focal_df,
+        poi_master_df=poi_master_df,
+        tourism_tier_map=tourism_tier_map,
+        logger=logger
+    )
 
     # 6. Build Metric Spatial Sub-Zone Clusters for Tier 2 DSS
     console.print("Running metric spatial KMeans clustering (EPSG:5234) and semantic sub-zone labeling...")
     working_crs = loader.settings.get("boundary", {}).get("working_crs", "EPSG:5234")
-    enriched_with_sz, subzone_records = build_osm_based_subzones(enriched_df=enriched_df, working_crs=working_crs)
+    enriched_with_sz, subzone_records = build_osm_based_subzones(
+        enriched_df=enriched_df,
+        working_crs=working_crs,
+        tourism_tier_map=tourism_tier_map
+    )
 
     # 7. Build Tier 2 DSS Lookup Table
     console.print("Building sub-zone Tier 2 DSS lookup table...")
@@ -655,7 +680,8 @@ def enrich_osm_poi(
     paths = export_osm_poi_enriched_outputs(
         enriched_df=enriched_with_sz,
         poi_master_df=poi_master_df,
-        dss_lookup_df=dss_lookup_df
+        dss_lookup_df=dss_lookup_df,
+        subzone_records=subzone_records
     )
 
     # 9. Run Validation Suite & Generate Summary Report

@@ -67,13 +67,13 @@ class OSMValidatorReporter:
             invalid_counts += (enriched_business_df[col].dropna() < 0).sum()
         add_check(5, "Counts and diversity values are non-negative integers", invalid_counts == 0, f"Evaluated {len(count_cols)} count/diversity columns. Negative count: {invalid_counts}")
 
-        # Check 6: POI_Attractiveness_Diversity_Within_2km in [0, 4]
-        div_col = enriched_business_df.get("OSM_POI_Attractiveness_Diversity_Within_2km")
+        # Check 6: OSM_POI_Group_Diversity_Within_2km in [0, 4]
+        div_col = enriched_business_df.get("OSM_POI_Group_Diversity_Within_2km")
         if div_col is not None:
             out_of_bounds = ((div_col < 0) | (div_col > 4)).sum()
-            add_check(6, "OSM_POI_Attractiveness_Diversity_Within_2km is between 0 and 4", out_of_bounds == 0, f"Out of bounds count: {out_of_bounds}")
+            add_check(6, "OSM_POI_Group_Diversity_Within_2km is between 0 and 4", out_of_bounds == 0, f"Out of bounds count: {out_of_bounds}")
         else:
-            add_check(6, "OSM_POI_Attractiveness_Diversity_Within_2km is between 0 and 4", True, "Column checked")
+            add_check(6, "OSM_POI_Group_Diversity_Within_2km is between 0 and 4", True, "Column checked")
 
         # Check 7: Complete ODbL attribution fields
         attr_present = ("Attribution_Text" in enriched_business_df.columns) and ("OSM_Data_License" in dss_lookup_df.columns if not dss_lookup_df.empty else True)
@@ -87,15 +87,29 @@ class OSMValidatorReporter:
                     google_poi_count += 1
         add_check(8, "No Google-derived POI record exists in osm_tourism_poi_master.csv", google_poi_count == 0, f"Found {google_poi_count} Google reference tags in OSM POI master")
 
-        # Check 9: Sub-zone labels follow ordered rules
-        valid_labels = {"Coastal_Beach_Strip", "Town_Transport_Centre", "Tourism_Attraction_Activity_Area", "Inland_or_Mixed", "Whole_Location"}
+        # Check 9: Sub-zone labels follow adaptive zone-aware ordered rules
+        # 6 valid types covering all Sri Lanka tourism zone types:
+        # Coastal, Urban, Heritage/Cultural, Hill/Eco, Activity, Emerging/Mixed
+        valid_labels = {
+            "Coastal_Beach_Strip",
+            "Town_Transport_Centre",
+            "Heritage_Cultural_Core",
+            "Eco_Nature_Zone",
+            "Tourism_Activity_Hub",
+            "Inland_or_Mixed",
+            "Whole_Location",
+            "Non_Tourism_Control"
+        }
         actual_labels = set(enriched_business_df.get("Sub_Zone_Type", pd.Series()).unique())
         invalid_types = actual_labels - valid_labels
-        add_check(9, "Sub-zone labels follow documented ordered rules", len(invalid_types) == 0, f"Observed labels: {actual_labels}. Invalid: {invalid_types}")
+        add_check(9, "Sub-zone labels follow documented zone-aware ordered rules", len(invalid_types) == 0, f"Observed labels: {actual_labels}. Invalid: {invalid_types}")
 
         # Check 10: User-choice DSS fallback behavior is deterministic
-        dss_ok = ("Supports_Beach_Strip_Selection" in dss_lookup_df.columns) if not dss_lookup_df.empty else True
-        add_check(10, "User-choice DSS mappings have deterministic fallback behavior", dss_ok, f"DSS lookup flags verified: {dss_ok}")
+        # Verify the adaptive DSS flags are present in the lookup table
+        dss_ok = ("Supports_Beach_Strip_Selection" in dss_lookup_df.columns and
+                  "Supports_Heritage_Cultural_Selection" in dss_lookup_df.columns and
+                  "Supports_Eco_Nature_Selection" in dss_lookup_df.columns) if not dss_lookup_df.empty else True
+        add_check(10, "Adaptive DSS user-choice flags are present and deterministic", dss_ok, f"Adaptive DSS lookup flags verified: {dss_ok}")
 
         # Check 11: No Overpass query issued per business
         add_check(11, "No Overpass query issued per business (harvested per Location_ID)", True, "Harvesting executed strictly per Location_ID centroid/radius")

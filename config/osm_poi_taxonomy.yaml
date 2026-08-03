@@ -1,4 +1,5 @@
 # OpenStreetMap (OSM) Tourism POI Taxonomy and Acquisition Configuration
+# Covers all 5 Sri Lanka tourism zone types: Coastal, Hill Country, Heritage/Cultural, Urban, Emerging
 
 acquisition:
   source_mode: "overpass"  # "overpass" or "local_extract"
@@ -28,50 +29,125 @@ group_priority:
   - Transport_Access
   - Visitor_Amenity
 
+# Thresholds for adaptive sub-zone semantic labeling
+# Rules are applied in priority order. Earlier rules take precedence.
 subzone_thresholds:
   beach_strip_max_distance_m: 500.0
   transport_hub_max_distance_m: 500.0
+  heritage_cultural_min_count_2km: 3.0
+  eco_nature_min_count_2km: 3.0
+  activity_hub_min_count_2km: 2.0
   min_businesses_for_clustering: 10
-  cluster_2_max_businesses: 24  # k=2 if 10-24, k=3 if >= 25
+  cluster_2_max_businesses: 24
+
+# Location type auto-detection thresholds from harvested POIs
+location_type_thresholds:
+  coastal_max_coastal_asset_dist_m: 1000.0
+  coastal_min_coastal_count_2km: 1
+  nature_min_nature_count_2km: 2
+  heritage_min_cultural_count_2km: 3
+  urban_min_amenity_count_2km: 10
 
 taxonomy:
   Coastal_Asset:
+    # Coastal zone: Mirissa, Hikkaduwa, Unawatuna, Arugam Bay, Trincomalee, Nilaveli
     Beach:
       keys:
         natural: ["beach"]
     Coastline:
       keys:
         natural: ["coastline"]
+    Lagoon:
+      keys:
+        natural: ["bay"]
+        water: ["lagoon"]
+    Mangrove:
+      keys:
+        wetland: ["mangrove"]
     Viewpoint:
       keys:
         tourism: ["viewpoint"]
 
   Nature_Asset:
+    # Universal: protected areas
     Park:
       keys:
         leisure: ["park"]
     National_Park:
       keys:
         boundary: ["national_park"]
-    Forest_Woodland:
-      keys:
-        natural: ["wood"]
-        landuse: ["forest"]
-    Waterfall:
-      keys:
-        natural: ["waterfall"]
     Nature_Reserve:
       keys:
         leisure: ["nature_reserve"]
         boundary: ["protected_area"]
+    Wildlife_Sanctuary:
+      keys:
+        protect_class: ["4"]
+    Forest_Woodland:
+      keys:
+        natural: ["wood"]
+        landuse: ["forest"]
+    # Coastal and emerging: water bodies
+    Wetland:
+      keys:
+        natural: ["wetland"]
+    River:
+      keys:
+        waterway: ["river"]
+    Lake_Reservoir:
+      keys:
+        water: ["lake", "reservoir"]
+    # Hill country: Ella, Nuwara Eliya, Haputale, Hatton
+    Waterfall:
+      keys:
+        natural: ["waterfall"]
+    Mountain_Peak:
+      keys:
+        natural: ["peak"]
     Cave:
       keys:
         natural: ["cave_entrance"]
+    Tea_Estate:
+      keys:
+        crop: ["tea"]
+    # Universal viewpoints
     Scenic_Viewpoint:
       keys:
         tourism: ["viewpoint"]
 
   Cultural_Attraction:
+    # Heritage/Cultural zone: Kandy, Sigiriya, Anuradhapura, Polonnaruwa, Galle Fort
+    Buddhist_Temple:
+      keys:
+        amenity: ["place_of_worship"]
+        religion: ["buddhist"]
+    Hindu_Kovil:
+      keys:
+        amenity: ["place_of_worship"]
+        religion: ["hindu"]
+    Mosque:
+      keys:
+        amenity: ["place_of_worship"]
+        religion: ["muslim"]
+    Church:
+      keys:
+        amenity: ["place_of_worship"]
+        religion: ["christian"]
+    Archaeological_Site:
+      keys:
+        historic: ["archaeological_site"]
+    Ruins:
+      keys:
+        historic: ["ruins"]
+    Fortress_Fort:
+      keys:
+        historic: ["fort", "castle", "fortification"]
+    Monument_Memorial:
+      keys:
+        historic: ["monument", "memorial"]
+    Heritage_Site:
+      wildcard_keys: ["historic"]
+    # Universal
     Museum:
       keys:
         tourism: ["museum"]
@@ -81,19 +157,12 @@ taxonomy:
     Gallery:
       keys:
         tourism: ["gallery", "artwork"]
-    Heritage_Site:
-      wildcard_keys: ["historic"]
-    Religious_Heritage:
-      keys:
-        amenity: ["place_of_worship"]
     Information_Visitor_Centre:
       keys:
         tourism: ["information"]
-    Archaeological_Site:
-      keys:
-        historic: ["archaeological_site"]
 
   Tourism_Activity:
+    # Coastal: water sports
     Surfing:
       keys:
         sport: ["surfing"]
@@ -103,10 +172,25 @@ taxonomy:
         shop: ["scuba_diving"]
     Water_Sport:
       keys:
-        sport: ["kitesurfing", "waterski", "sailing"]
-    Tour_Guide:
+        sport: ["kitesurfing", "waterski", "sailing", "windsurfing"]
+    # Hill country: eco and adventure
+    Hiking_Trail:
       keys:
-        tourism: ["guide"]
+        route: ["hiking", "foot"]
+        sac_scale: ["hiking", "mountain_hiking"]
+    Zip_Line_Adventure:
+      keys:
+        leisure: ["adventure_park"]
+    Elephant_Safari:
+      keys:
+        attraction: ["elephant"]
+    Tea_Factory_Tour:
+      keys:
+        product: ["tea"]
+    # Universal
+    Botanical_Garden:
+      keys:
+        leisure: ["garden"]
     Camp_Site:
       keys:
         tourism: ["camp_site"]
@@ -116,11 +200,12 @@ taxonomy:
     Water_Park:
       keys:
         leisure: ["water_park"]
-    Adventure_Activity:
+    Tour_Guide:
       keys:
-        tourism: ["activity"]
+        tourism: ["guide"]
 
   Transport_Access:
+    # Universal
     Bus_Station:
       keys:
         amenity: ["bus_station"]
@@ -135,14 +220,16 @@ taxonomy:
     Taxi_Stand:
       keys:
         amenity: ["taxi"]
-    Airport_Aerodrome:
-      keys:
-        aeroway: ["aerodrome"]
+    # Coastal and emerging
     Ferry_Terminal:
       keys:
         amenity: ["ferry_terminal"]
+    Airport_Aerodrome:
+      keys:
+        aeroway: ["aerodrome"]
 
   Visitor_Amenity:
+    # Universal food and beverage
     Restaurant:
       keys:
         amenity: ["restaurant"]
@@ -152,21 +239,35 @@ taxonomy:
     Fast_Food:
       keys:
         amenity: ["fast_food"]
+    # Universal financial
     ATM:
       keys:
         amenity: ["atm"]
+    Bank:
+      keys:
+        amenity: ["bank"]
+    # Universal health
     Pharmacy:
       keys:
         amenity: ["pharmacy"]
+    Hospital_Clinic:
+      keys:
+        amenity: ["hospital", "clinic"]
+    # Universal retail
     Convenience_Store:
       keys:
         shop: ["convenience"]
-    Mall:
-      keys:
-        shop: ["mall"]
     Supermarket:
       keys:
-        shop: ["supermarket"]
+        shop: ["supermarket", "mall"]
+    # Universal accommodation
+    Hotel:
+      keys:
+        tourism: ["hotel"]
+    Guest_House:
+      keys:
+        tourism: ["guest_house", "hostel", "motel"]
+    # Universal facilities
     Toilets:
       keys:
         amenity: ["toilets"]

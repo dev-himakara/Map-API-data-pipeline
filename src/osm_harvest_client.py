@@ -80,7 +80,7 @@ class OSMHarvestClient:
 (
   {query_body}
 );
-out body center qt;
+out body geom qt;
 """
         return full_query
 
