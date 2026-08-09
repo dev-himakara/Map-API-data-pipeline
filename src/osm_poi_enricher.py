@@ -6,6 +6,7 @@ from typing import Dict, Any, List, Tuple, Optional
 import pandas as pd
 import numpy as np
 import pyproj
+from sklearn.cluster import KMeans
 import yaml
 
 import shapely.geometry as sg

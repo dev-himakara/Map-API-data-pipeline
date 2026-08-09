@@ -640,7 +640,7 @@ def export_gn_subzone_outputs(
     config_df: pd.DataFrame,
     output_dir: Path = Path("output")
 ) -> Dict[str, Path]:
-    """Exports all versioned GN sub-zone output artifacts according to Part H specification."""
+    """Exports all versioned GN sub-zone output artifacts with streamlined column selection."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     paths = {
@@ -651,22 +651,79 @@ def export_gn_subzone_outputs(
         "gn_cluster_lookup": output_dir / "gn_cluster_profile_lookup.csv"
     }
 
+    reg_cols = [
+        "Province_Name", "District_ID", "District_Name", "Destination_Theme",
+        "GN_Cluster_ID", "GN_Cluster_Name", "GN_Division_ID", "GN_Division_Name",
+        "GN_Division_Boundary_Source", "GN_Division_Boundary_Version",
+        "Active_Flag", "Shared_SubZone_Flag", "Validation_Status"
+    ]
+
+    biz_cols = [
+        "Business_ID", "Business_Name", "SME_Category",
+        "Province_Name", "District_ID", "District_Name", "Destination_Theme",
+        "GN_Cluster_ID", "GN_Cluster_Name", "GN_Division_ID", "GN_Division_Name",
+        "Latitude", "Longitude", "Location_Type", "Tourism_Tier", "Tourism_Demand_Score",
+        "Google_Rating", "Google_Review_Count",
+        "Same_Type_Competitor_Count_2km", "Same_Type_Competitor_Count_5km",
+        "Distance_to_Bus_Station_m", "Distance_to_Main_Road_m",
+        "Distance_To_Nearest_Transport_Hub_m", "Transport_Hub_Count_Within_2km",
+        "Distance_To_Nearest_Coastal_Asset_m", "Coastal_Asset_Count_Within_2km", "Coastal_Asset_Count_Within_5km",
+        "Distance_To_Nearest_Nature_Asset_m", "Nature_Asset_Count_Within_2km", "Nature_Asset_Count_Within_5km", "Nature_Asset_Diversity_Within_2km",
+        "Distance_To_Nearest_Cultural_Attraction_m", "Cultural_Attraction_Count_Within_2km", "Cultural_Attraction_Count_Within_5km", "Cultural_Attraction_Diversity_Within_2km",
+        "Distance_To_Nearest_Tourism_Activity_m", "Tourism_Activity_Count_Within_2km", "Tourism_Activity_Count_Within_5km", "Tourism_Activity_Diversity_Within_2km",
+        "Visitor_Amenity_Count_Within_2km", "Visitor_Amenity_Count_Within_5km", "Visitor_Amenity_Diversity_Within_2km",
+        "Total_Tourism_POI_Count_Within_2km", "OSM_POI_Group_Diversity_Within_2km",
+        "Assignment_Status", "Sub_Zone_Fallback_Flag", "Geographic_Coverage_Flag"
+    ]
+
+    poi_cols = [
+        "OSM_UID", "OSM_Element_Type", "POI_Name", "POI_Group", "POI_Subtype",
+        "Province_Name", "District_ID", "District_Name", "Destination_Theme",
+        "GN_Cluster_ID", "GN_Cluster_Name", "GN_Division_ID", "GN_Division_Name",
+        "Latitude", "Longitude", "Assignment_Status", "Sub_Zone_Fallback_Flag", "Geographic_Coverage_Flag",
+        "Attribution_Text", "OSM_Data_License"
+    ]
+
+    div_lookup_cols = [
+        "Province_Name", "District_ID", "District_Name", "Destination_Theme",
+        "GN_Cluster_ID", "GN_Cluster_Name", "GN_Division_ID", "GN_Division_Name",
+        "SME_Category",
+        "GN_Division_Tourism_Business_Count", "GN_Division_Same_Type_Competitor_Count", "GN_Division_Tourism_Business_Density_per_sqkm",
+        "GN_Division_POI_Count", "GN_Division_POI_Density_per_sqkm",
+        "GN_Division_Attraction_Count", "GN_Division_Attraction_Diversity",
+        "GN_Division_Visitor_Amenity_Count", "GN_Division_Transport_Access_Count",
+        "GN_Division_Accessibility_Profile", "GN_Division_Data_Coverage_Flag", "GN_Division_Area_sqkm"
+    ]
+
+    cluster_lookup_cols = [
+        "Province_Name", "District_ID", "District_Name", "Destination_Theme",
+        "GN_Cluster_ID", "GN_Cluster_Name",
+        "SME_Category",
+        "GN_Cluster_Tourism_Business_Count", "GN_Cluster_Same_Type_Competitor_Count", "GN_Cluster_Tourism_Business_Density_per_sqkm",
+        "GN_Cluster_POI_Count", "GN_Cluster_Attraction_Count", "GN_Cluster_Attraction_Diversity",
+        "GN_Cluster_Accessibility_Profile", "GN_Cluster_Data_Coverage_Flag", "GN_Cluster_Area_sqkm"
+    ]
+
+    def safe_select(df: pd.DataFrame, target_cols: List[str]) -> pd.DataFrame:
+        present_cols = [c for c in target_cols if c in df.columns]
+        return df[present_cols].copy()
+
     # 1. Registry CSV
     reg_df = config_df.copy()
     reg_df["Validation_Status"] = "PASS"
-    reg_df.to_csv(paths["subzone_registry"], index=False)
+    safe_select(reg_df, reg_cols).to_csv(paths["subzone_registry"], index=False)
 
     # 2. Business Sub-Zone CSV
-    enriched_business_df.to_csv(paths["business_subzone"], index=False)
+    safe_select(enriched_business_df, biz_cols).to_csv(paths["business_subzone"], index=False)
 
     # 3. POI Sub-Zone CSV
-    poi_master_df.to_csv(paths["poi_subzone"], index=False)
+    safe_select(poi_master_df, poi_cols).to_csv(paths["poi_subzone"], index=False)
 
     # 4. GN Division Profile Lookup CSV
-    gn_div_lookup_df.to_csv(paths["gn_div_lookup"], index=False)
+    safe_select(gn_div_lookup_df, div_lookup_cols).to_csv(paths["gn_div_lookup"], index=False)
 
     # 5. GN Cluster Profile Lookup CSV
-    gn_cluster_lookup_df.to_csv(paths["gn_cluster_lookup"], index=False)
+    safe_select(gn_cluster_lookup_df, cluster_lookup_cols).to_csv(paths["gn_cluster_lookup"], index=False)
 
     return paths
 
