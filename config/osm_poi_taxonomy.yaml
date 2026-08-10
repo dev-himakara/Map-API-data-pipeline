@@ -27,7 +27,6 @@ group_priority:
   - Cultural_Attraction
   - Tourism_Activity
   - Transport_Access
-  - Visitor_Amenity
 
 # Thresholds for adaptive sub-zone semantic labeling
 # Rules are applied in priority order. Earlier rules take precedence.
