@@ -51,14 +51,15 @@ class DSPOIHarvester:
 
             for st_name, st_spec in subtypes.items():
                 keys = st_spec.get("keys", {})
-                matched = False
-                for k, vals in keys.items():
-                    if k in tags and tags[k] in vals:
-                        matched = True
-                        break
+                if keys:
+                    all_matched = True
+                    for k, vals in keys.items():
+                        if k not in tags or tags[k] not in vals:
+                            all_matched = False
+                            break
 
-                if matched:
-                    return group, st_name
+                    if all_matched:
+                        return group, st_name
 
                 # Check wildcard keys
                 wks = st_spec.get("wildcard_keys", [])
@@ -69,24 +70,34 @@ class DSPOIHarvester:
         return None
 
     def build_ds_overpass_query(self, lat: float, lon: float, radius_m: float) -> str:
-        """Constructs Overpass query covering taxonomy features."""
-        clauses = []
+        """Constructs fast, key-grouped Overpass query covering taxonomy features using center output."""
+        key_vals: Dict[str, set] = {}
+        wildcard_keys: set = set()
+
         for group in self.ALLOWED_GROUPS:
             subtypes = self.taxonomy_cfg.get(group, {})
             for st_name, st_spec in subtypes.items():
                 keys = st_spec.get("keys", {})
                 for k, vals in keys.items():
-                    pattern = "|".join(vals)
-                    clauses.append(f'nwr["{k}"~"^({pattern})$"](around:{int(radius_m)},{lat},{lon});')
+                    if k not in key_vals:
+                        key_vals[k] = set()
+                    key_vals[k].update(vals)
                 for wk in st_spec.get("wildcard_keys", []):
-                    clauses.append(f'nwr["{wk}"](around:{int(radius_m)},{lat},{lon});')
+                    wildcard_keys.add(wk)
+
+        clauses = []
+        for k, vals in key_vals.items():
+            pattern = "|".join(sorted(vals))
+            clauses.append(f'nwr["{k}"~"{pattern}"](around:{int(radius_m)},{lat},{lon});')
+        for wk in sorted(wildcard_keys):
+            clauses.append(f'nwr["{wk}"](around:{int(radius_m)},{lat},{lon});')
 
         query_body = "\n  ".join(clauses)
-        full_query = f"""[out:json][timeout:60];
+        full_query = f"""[out:json][timeout:30];
 (
   {query_body}
 );
-out body geom qt;
+out center qt;
 """
         return full_query
 
@@ -117,23 +128,14 @@ out body geom qt;
             if sub_gn.empty:
                 sub_gn = gn_gdf
 
-            # Bounded Overpass query per DS division
+            # Bounded Overpass query per DS division for tourist attractions
             query_str = self.build_ds_overpass_query(ds_lat, ds_lon, 15000.0)
-            cache_key = f"ds_poi_{ds_id}"
+            cache_key = f"ds_poi_attractions_{ds_id}"
 
-            if resume and self.cache_manager.has_osm_roads_cache(cache_key):
-                osm_data = self.cache_manager.load_osm_roads_cache(cache_key)
-            else:
-                osm_data = self.overpass_client.fetch_town_roads(
-                    town_id=cache_key,
-                    lat=ds_lat,
-                    lon=ds_lon,
-                    radius_m=15000.0,
-                    resume=resume
-                )
+            osm_data = self.overpass_client.query_overpass(cache_key, query_str, resume=resume)
 
             elements = osm_data.get("elements", [])
-            self.logger.info(f"DS {ds_id}: retrieved {len(elements)} raw OSM elements.")
+            self.logger.info(f"DS {ds_id}: retrieved {len(elements)} raw OSM attraction elements.")
 
             for elem in elements:
                 elem_type = elem.get("type", "node")
@@ -151,32 +153,35 @@ out body geom qt;
                 poi_group, poi_subtype = classification
                 poi_name = tags.get("name", tags.get("name:en", f"Unnamed {poi_subtype}"))
 
-                # Determine geometry and Point-On-Surface
+                # Determine location and representative Point-On-Surface
                 poi_area_km2 = None
                 geom_type = elem_type
+                poi_geom = None
+                rep_lat, rep_lon = None, None
 
                 if elem_type == "node":
                     lat, lon = elem.get("lat"), elem.get("lon")
-                    if lat is None or lon is None:
-                        continue
-                    rep_lat, rep_lon = float(lat), float(lon)
-                    poi_geom = sg.Point(rep_lon, rep_lat)
-                elif elem_type in ("way", "relation") and "geometry" in elem:
-                    coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
-                    if len(coords) < 3:
-                        continue
-                    poly_geom = sg.Polygon(coords)
-                    rep_pt = poly_geom.representative_point()
-                    rep_lat, rep_lon = float(rep_pt.y), float(rep_pt.x)
-                    poi_geom = poly_geom
+                    if lat is not None and lon is not None:
+                        rep_lat, rep_lon = float(lat), float(lon)
+                        poi_geom = sg.Point(rep_lon, rep_lat)
+                elif elem_type in ("way", "relation"):
+                    center = elem.get("center")
+                    if center and "lat" in center and "lon" in center:
+                        rep_lat, rep_lon = float(center["lat"]), float(center["lon"])
+                        poi_geom = sg.Point(rep_lon, rep_lat)
+                    elif "geometry" in elem and len(elem["geometry"]) >= 3:
+                        coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
+                        poly_geom = sg.Polygon(coords)
+                        rep_pt = poly_geom.representative_point()
+                        rep_lat, rep_lon = float(rep_pt.y), float(rep_pt.x)
+                        poi_geom = poly_geom
+                        try:
+                            poly_metric = transform(transformer_to_metric.transform, poly_geom)
+                            poi_area_km2 = round(float(poly_metric.area) / 1e6, 6)
+                        except Exception:
+                            poi_area_km2 = None
 
-                    # Calculate projected area in km2
-                    try:
-                        poly_metric = transform(transformer_to_metric.transform, poly_geom)
-                        poi_area_km2 = round(float(poly_metric.area) / 1e6, 6)
-                    except Exception:
-                        poi_area_km2 = None
-                else:
+                if rep_lat is None or rep_lon is None:
                     continue
 
                 rep_point_geom = sg.Point(rep_lon, rep_lat)

@@ -64,7 +64,7 @@ class GNAccessibilityAnalyzer:
 
         radius_m = min(max(max_dist_m + 1000.0, 2000.0), 50000.0)
 
-        # Build Overpass QL for accessibility
+        # Build Overpass QL for accessibility features
         query = f"""[out:json][timeout:60];
 (
   nwr["amenity"="bus_station"](around:{int(radius_m)},{lat},{lon});
@@ -76,20 +76,8 @@ class GNAccessibilityAnalyzer:
 );
 out body geom qt;
 """
-
         cache_key = f"ds_accessibility_{ds_id}"
-        if resume and self.cache_manager.has_osm_roads_cache(cache_key):
-            return self.cache_manager.load_osm_roads_cache(cache_key)
-
-        data = self.overpass_client.fetch_town_roads(
-            town_id=cache_key,
-            lat=lat,
-            lon=lon,
-            radius_m=radius_m,
-            highway_types=["trunk", "primary", "secondary"],
-            resume=resume
-        )
-        return data
+        return self.overpass_client.query_overpass(cache_key, query, resume=resume)
 
     def deduplicate_bus_stops(self, bus_stops: List[Dict[str, Any]], distance_threshold_m: float = 50.0) -> List[Dict[str, Any]]:
         """
@@ -105,11 +93,9 @@ out body geom qt;
             assigned = False
             slat = stop["lat"]
             slon = stop["lon"]
-            sname = stop.get("name", "").strip().lower()
 
             for cluster in clusters:
                 c_head = cluster[0]
-                cname = c_head.get("name", "").strip().lower()
                 dist = haversine_distance(slat, slon, c_head["lat"], c_head["lon"])
 
                 # Opposite-direction stops on same road segment lie within ~50m
@@ -133,8 +119,6 @@ out body geom qt;
         """
         Computes accessibility summary metrics for each GN division.
         """
-        # Group GN divisions by DS_Division_ID
-        ds_lookup = ds_gdf.set_index("DS_Division_ID")
         gn_metric_gdf = gn_gdf.to_crs(self.projected_crs)
 
         summary_records: List[Dict[str, Any]] = []
@@ -144,7 +128,8 @@ out body geom qt;
 
         # Fetch accessibility OSM data per DS division
         ds_osm_cache: Dict[str, Dict[str, Any]] = {}
-        for ds_id, ds_row in ds_lookup.iterrows():
+        for idx, ds_row in ds_gdf.iterrows():
+            ds_id = ds_row["DS_Division_ID"]
             try:
                 osm_data = self.fetch_ds_accessibility_osm(ds_row, resume=resume)
                 ds_osm_cache[ds_id] = osm_data
@@ -181,7 +166,7 @@ out body geom qt;
                 if etype == "node":
                     elat, elon = elem.get("lat"), elem.get("lon")
                     egeom = sg.Point(elon, elat) if (elon and elat) else None
-                elif etype == "way" and "geometry" in elem:
+                elif etype in ("way", "relation") and "geometry" in elem:
                     coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
                     if len(coords) >= 2:
                         egeom = sg.LineString(coords) if len(coords) == 2 else sg.Polygon(coords)
@@ -220,7 +205,6 @@ out body geom qt;
 
             # 2. Main Road Intersection Check
             main_road_crosses = 0
-            gn_metric_geom = gn_metric_gdf.loc[idx, "geometry"]
             min_road_dist_m = float("inf")
 
             transformer = pyproj.Transformer.from_crs("EPSG:4326", self.projected_crs, always_xy=True)
