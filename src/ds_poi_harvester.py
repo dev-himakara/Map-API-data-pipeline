@@ -1,0 +1,241 @@
+import json
+import yaml
+from pathlib import Path
+from datetime import datetime
+from typing import Dict, Any, List, Optional, Tuple
+import pandas as pd
+import geopandas as gpd
+import shapely.geometry as sg
+from shapely.ops import transform
+import pyproj
+
+from src.overpass_client import OverpassClient
+from src.cache_manager import CacheManager
+
+
+class DSPOIHarvester:
+    """
+    Part E: POI and Attraction Data (OSM, DS-Scoped).
+    Queries OSM once per DS division, strictly classifies features into the 4 attraction groups
+    (Coastal_Asset, Nature_Asset, Cultural_Attraction, Tourism_Activity), excludes Visitor_Amenity
+    and Transport_Access, computes POI Point-On-Surface & equal-area POI_Area_km2, and determines
+    Primary_GN_Division_ID and Intersecting_GN_Divisions_JSON.
+    """
+
+    ALLOWED_GROUPS = {"Coastal_Asset", "Nature_Asset", "Cultural_Attraction", "Tourism_Activity"}
+
+    def __init__(
+        self,
+        overpass_client: OverpassClient,
+        cache_manager: CacheManager,
+        logger,
+        taxonomy_yaml_path: Path = Path("config/osm_poi_taxonomy.yaml"),
+        projected_crs: str = "EPSG:5234"
+    ):
+        self.overpass_client = overpass_client
+        self.cache_manager = cache_manager
+        self.logger = logger
+        self.projected_crs = projected_crs
+
+        with open(taxonomy_yaml_path, "r", encoding="utf-8") as f:
+            self.taxonomy_cfg = yaml.safe_load(f).get("taxonomy", {})
+
+    def classify_element(self, tags: Dict[str, str]) -> Optional[Tuple[str, str]]:
+        """
+        Matches element tags against taxonomy rules.
+        Returns (POI_Group, POI_Subtype) if matched and in ALLOWED_GROUPS, else None.
+        """
+        for group, subtypes in self.taxonomy_cfg.items():
+            if group not in self.ALLOWED_GROUPS:
+                continue
+
+            for st_name, st_spec in subtypes.items():
+                keys = st_spec.get("keys", {})
+                matched = False
+                for k, vals in keys.items():
+                    if k in tags and tags[k] in vals:
+                        matched = True
+                        break
+
+                if matched:
+                    return group, st_name
+
+                # Check wildcard keys
+                wks = st_spec.get("wildcard_keys", [])
+                for wk in wks:
+                    if wk in tags:
+                        return group, st_name
+
+        return None
+
+    def build_ds_overpass_query(self, lat: float, lon: float, radius_m: float) -> str:
+        """Constructs Overpass query covering taxonomy features."""
+        clauses = []
+        for group in self.ALLOWED_GROUPS:
+            subtypes = self.taxonomy_cfg.get(group, {})
+            for st_name, st_spec in subtypes.items():
+                keys = st_spec.get("keys", {})
+                for k, vals in keys.items():
+                    pattern = "|".join(vals)
+                    clauses.append(f'nwr["{k}"~"^({pattern})$"](around:{int(radius_m)},{lat},{lon});')
+                for wk in st_spec.get("wildcard_keys", []):
+                    clauses.append(f'nwr["{wk}"](around:{int(radius_m)},{lat},{lon});')
+
+        query_body = "\n  ".join(clauses)
+        full_query = f"""[out:json][timeout:60];
+(
+  {query_body}
+);
+out body geom qt;
+"""
+        return full_query
+
+    def harvest_ds_pois(
+        self,
+        ds_gdf: gpd.GeoDataFrame,
+        gn_gdf: gpd.GeoDataFrame,
+        resume: bool = True
+    ) -> pd.DataFrame:
+        """
+        Harvests DS division level POIs, computes Point-On-Surface & area, and assigns GN divisions.
+        """
+        transformer_to_metric = pyproj.Transformer.from_crs("EPSG:4326", self.projected_crs, always_xy=True)
+
+        poi_records: List[Dict[str, Any]] = []
+        seen_uids = set()
+        now_iso = datetime.now().isoformat()
+
+        gn_metric_gdf = gn_gdf.to_crs(self.projected_crs)
+
+        for idx, ds_row in ds_gdf.iterrows():
+            ds_id = ds_row["DS_Division_ID"]
+            ds_lat = ds_row["DS_PointOnSurface_Lat"]
+            ds_lon = ds_row["DS_PointOnSurface_Lon"]
+
+            # Filter GN divisions in this DS
+            sub_gn = gn_gdf[gn_gdf["DS_Division_ID"] == ds_id]
+            if sub_gn.empty:
+                sub_gn = gn_gdf
+
+            # Bounded Overpass query per DS division
+            query_str = self.build_ds_overpass_query(ds_lat, ds_lon, 15000.0)
+            cache_key = f"ds_poi_{ds_id}"
+
+            if resume and self.cache_manager.has_osm_roads_cache(cache_key):
+                osm_data = self.cache_manager.load_osm_roads_cache(cache_key)
+            else:
+                osm_data = self.overpass_client.fetch_town_roads(
+                    town_id=cache_key,
+                    lat=ds_lat,
+                    lon=ds_lon,
+                    radius_m=15000.0,
+                    resume=resume
+                )
+
+            elements = osm_data.get("elements", [])
+            self.logger.info(f"DS {ds_id}: retrieved {len(elements)} raw OSM elements.")
+
+            for elem in elements:
+                elem_type = elem.get("type", "node")
+                elem_id = elem.get("id")
+                osm_uid = f"{elem_type}_{elem_id}"
+
+                if osm_uid in seen_uids:
+                    continue
+
+                tags = elem.get("tags", {})
+                classification = self.classify_element(tags)
+                if not classification:
+                    continue
+
+                poi_group, poi_subtype = classification
+                poi_name = tags.get("name", tags.get("name:en", f"Unnamed {poi_subtype}"))
+
+                # Determine geometry and Point-On-Surface
+                poi_area_km2 = None
+                geom_type = elem_type
+
+                if elem_type == "node":
+                    lat, lon = elem.get("lat"), elem.get("lon")
+                    if lat is None or lon is None:
+                        continue
+                    rep_lat, rep_lon = float(lat), float(lon)
+                    poi_geom = sg.Point(rep_lon, rep_lat)
+                elif elem_type in ("way", "relation") and "geometry" in elem:
+                    coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
+                    if len(coords) < 3:
+                        continue
+                    poly_geom = sg.Polygon(coords)
+                    rep_pt = poly_geom.representative_point()
+                    rep_lat, rep_lon = float(rep_pt.y), float(rep_pt.x)
+                    poi_geom = poly_geom
+
+                    # Calculate projected area in km2
+                    try:
+                        poly_metric = transform(transformer_to_metric.transform, poly_geom)
+                        poi_area_km2 = round(float(poly_metric.area) / 1e6, 6)
+                    except Exception:
+                        poi_area_km2 = None
+                else:
+                    continue
+
+                rep_point_geom = sg.Point(rep_lon, rep_lat)
+
+                # Point-in-Polygon check to find Primary_GN_Division_ID
+                primary_gn_id = None
+                intersecting_gns = []
+
+                for gidx, grow in sub_gn.iterrows():
+                    gn_geom = grow["geometry"]
+                    gn_id = grow["GN_Division_ID"]
+
+                    if gn_geom.contains(rep_point_geom) or gn_geom.intersects(rep_point_geom):
+                        if primary_gn_id is None:
+                            primary_gn_id = gn_id
+                        intersecting_gns.append(gn_id)
+                    elif poi_geom and gn_geom.intersects(poi_geom):
+                        intersecting_gns.append(gn_id)
+
+                if primary_gn_id is None:
+                    # Snap to nearest GN
+                    min_d = float("inf")
+                    for gidx, grow in sub_gn.iterrows():
+                        d = rep_point_geom.distance(grow["geometry"])
+                        if d < min_d:
+                            min_d = d
+                            primary_gn_id = grow["GN_Division_ID"]
+
+                if primary_gn_id and primary_gn_id not in intersecting_gns:
+                    intersecting_gns.append(primary_gn_id)
+
+                seen_uids.add(osm_uid)
+
+                rec = {
+                    "OSM_Element_Type": elem_type,
+                    "OSM_Element_ID": elem_id,
+                    "OSM_UID": osm_uid,
+                    "POI_Name": poi_name,
+                    "POI_Group": poi_group,
+                    "POI_Subtype": poi_subtype,
+                    "POI_PointOnSurface_Lat": round(rep_lat, 6),
+                    "POI_PointOnSurface_Lon": round(rep_lon, 6),
+                    "POI_Area_km2": poi_area_km2,
+                    "Geometry_Type": geom_type,
+                    "Primary_GN_Division_ID": primary_gn_id,
+                    "Intersecting_GN_Divisions_JSON": json.dumps(intersecting_gns),
+                    "DS_Division_ID": ds_id,
+                    "Raw_OSM_Tags_JSON": json.dumps(tags, ensure_ascii=False),
+                    "OSM_Extraction_At": now_iso,
+                    "OSM_Data_License": "ODbL 1.0",
+                    "Attribution_Text": "© OpenStreetMap contributors, available under the Open Database License (ODbL)"
+                }
+                poi_records.append(rec)
+
+        poi_master_df = pd.DataFrame(poi_records)
+        output_dir = Path("output")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = output_dir / "ds_poi_attraction_master.csv"
+        poi_master_df.to_csv(csv_path, index=False)
+
+        self.logger.info(f"Saved {len(poi_master_df)} DS-scoped attraction POIs to: {csv_path}")
+        return poi_master_df

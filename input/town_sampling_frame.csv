@@ -1,3 +1,0 @@
-Town_ID,Tourism_Location_Label,District,DS_Division,GN_Names,GN_PCODEs,Boundary_Type,Boundary_Source,Search_Buffer_m,Selected,Tourism_Tier,Notes
-T001,Mirissa,Matara,Weligama,Mirissa South 1;Mirissa South 2;Mirissa North;Mirissa Udupila;Bandaramulla,,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,500,Yes,Active,Mirissa beach and town tourism cluster
-T002,Hikkaduwa_Tourism_Area,Galle,Hikkaduwa,Hikkaduwa Central;Hikkaduwa West;Hikkaduwa Nagarikaya;Hikkaduwa East;Wewala;Narigama Wellabada;Narigama;Pannamgoda;Wavulagoda West,,Dissolved_GN_Cluster,HDX COD-AB ADM4 / Survey Department of Sri Lanka,750,No,Active,Complete Hikkaduwa town and Narigama beach tourism cluster

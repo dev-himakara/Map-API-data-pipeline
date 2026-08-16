@@ -49,6 +49,14 @@ from src.gn_subzone_manager import (
     export_gn_subzone_outputs,
     validate_gn_subzone_pipeline
 )
+from src.ds_gn_boundary_manager import load_and_prepare_ds_gn_boundaries, compute_equal_area_km2, load_ds_selection_frame
+from src.gn_business_collector import GNBusinessCollector
+from src.gn_business_summarizer import GNBusinessSummarizer
+from src.gn_accessibility_analyzer import GNAccessibilityAnalyzer
+from src.ds_poi_harvester import DSPOIHarvester
+from src.gn_poi_distance_calculator import GNPOIDistanceCalculator
+from src.gn_master_pipeline import GNMasterPipeline
+from src.ds_gn_validator import DSGNValidator
 
 app = typer.Typer(help="Tourism SME Location Data Collection Pipeline CLI with Authoritative GN Boundaries")
 
@@ -888,6 +896,122 @@ def process_gn_subzones():
     console.print(f"[bold green][OK] Created {paths['gn_div_lookup']}[/bold green]")
     console.print(f"[bold green][OK] Created {paths['gn_cluster_lookup']}[/bold green]")
     console.print(f"[bold green][OK] Created {summary_path}[/bold green]")
+
+
+@app.command()
+def run_ds_gn_pipeline(
+    ds_id: str = typer.Option(None, "--ds-id", help="Filter pipeline execution to a single DS_Division_ID (e.g. LK1103)."),
+    resume: bool = typer.Option(True, "--resume/--no-resume", help="Resume collection using local cache."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview planned operations without executing live requests.")
+):
+    """
+    Executes Parts A through H of the DS Division / GN Division Data Collection Pipeline Redesign.
+    """
+    console.print("\n[bold cyan]=== STARTING DS DIVISION / GN DIVISION PIPELINE REDESIGN ===[/bold cyan]")
+    loader = ConfigLoader()
+    cache_mgr = CacheManager()
+
+    # Part A: Boundary Data Preparation
+    console.print("\n[bold blue]PART A — Boundary Data Preparation[/bold blue]")
+    gn_gdf, ds_gdf, topology_logs = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
+    console.print(f"[green][OK] Loaded {len(gn_gdf)} GN divisions and {len(ds_gdf)} DS divisions.[/green]")
+    console.print(f"- GN Point-on-Surface and DS Point-on-Surface calculated via representative_point().")
+
+    if ds_id:
+        ds_id_clean = ds_id.strip().upper()
+        ds_gdf = ds_gdf[ds_gdf["DS_Division_ID"] == ds_id_clean]
+        gn_gdf = gn_gdf[gn_gdf["DS_Division_ID"] == ds_id_clean]
+        if ds_gdf.empty or gn_gdf.empty:
+            console.print(f"[bold red]Error:[/bold red] DS_Division_ID '{ds_id}' not found in loaded boundaries.")
+            sys.exit(1)
+        console.print(f"Filtered execution to CLI parameter DS_Division_ID: [bold yellow]{ds_id_clean}[/bold yellow] ({len(gn_gdf)} GN divisions)")
+    else:
+        sel_frame = load_ds_selection_frame()
+        if not sel_frame.empty and "DS_Division_ID" in sel_frame.columns:
+            target_ids = set(sel_frame["DS_Division_ID"].unique())
+            ds_gdf = ds_gdf[ds_gdf["DS_Division_ID"].isin(target_ids)]
+            gn_gdf = gn_gdf[gn_gdf["DS_Division_ID"].isin(target_ids)]
+            console.print(f"Filtered execution to [bold yellow]{len(target_ids)} target DS divisions[/bold yellow] from input/ds_division_selection.csv ({len(gn_gdf)} GN divisions)")
+
+    if dry_run:
+        console.print("[bold yellow]--dry-run active. Boundary validation complete. Exiting preview mode.[/bold yellow]")
+        return
+
+    # Initialize Clients
+    api_key = loader.get_api_key()
+    places_client = GooglePlacesClient(
+        api_key=api_key or "",
+        cache_manager=cache_mgr,
+        logger=logger
+    ) if api_key else None
+
+    overpass_client = OverpassClient(
+        cache_manager=cache_mgr,
+        logger=logger,
+        overpass_url=loader.settings["api"]["overpass"].get("url", "https://overpass-api.de/api/interpreter")
+    )
+
+    queries = loader.load_category_queries()
+    enabled_queries = [q for q in queries if getattr(q, "Enabled", "Yes") == "Yes"]
+
+    # Part B: Business Data Collection (Google Maps, GN-Scoped)
+    console.print("\n[bold blue]PART B — Business Data Collection (Google Maps, GN-Scoped)[/bold blue]")
+    collector = GNBusinessCollector(places_client=places_client, cache_manager=cache_mgr, logger=logger)
+    biz_df, biz_recs = collector.collect_and_assign_businesses(gn_gdf, category_queries=enabled_queries, resume=resume)
+    console.print(f"[green][OK] Collected & assigned {len(biz_df)} businesses to GN divisions (output/business_records_gn.csv).[/green]")
+
+    # Part C: Business Count and Density per GN Division
+    console.print("\n[bold blue]PART C — Business Count and Density Per GN Division[/bold blue]")
+    summarizer = GNBusinessSummarizer()
+    biz_summary_df = summarizer.summarize_gn_businesses(gn_gdf, biz_df)
+    console.print(f"[green][OK] Computed flat business counts & densities (output/gn_business_summary.csv).[/green]")
+
+    # Part D: Accessibility Data (OSM, GN-Scoped)
+    console.print("\n[bold blue]PART D — Accessibility Data (OSM, GN-Scoped)[/bold blue]")
+    access_analyzer = GNAccessibilityAnalyzer(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
+    access_summary_df = access_analyzer.process_gn_accessibility(gn_gdf, ds_gdf, resume=resume)
+    console.print(f"[green][OK] Computed accessibility, deduplicated bus stop density, road crossing flag & railway availability (output/gn_accessibility_summary.csv).[/green]")
+
+    # Part E: POI and Attraction Data (OSM, DS-Scoped)
+    console.print("\n[bold blue]PART E — POI and Attraction Data (OSM, DS-Scoped)[/bold blue]")
+    poi_harvester = DSPOIHarvester(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
+    ds_poi_master_df = poi_harvester.harvest_ds_pois(ds_gdf, gn_gdf, resume=resume)
+    console.print(f"[green][OK] Harvested {len(ds_poi_master_df)} tourist attraction POIs (output/ds_poi_attraction_master.csv).[/green]")
+
+    # Part F: Distance from GN Divisions to Attractions/POIs
+    console.print("\n[bold blue]PART F — Distance from GN Divisions to Attractions/POIs[/bold blue]")
+    dist_calc = GNPOIDistanceCalculator(logger=logger)
+    poi_dist_summary_df = dist_calc.compute_gn_poi_distances(gn_gdf, ds_poi_master_df)
+    console.print(f"[green][OK] Computed per-group POI distances and 2km/5km counts (output/gn_poi_distance_summary.csv).[/green]")
+
+    # Part G: Final Merged GN-Level Dataset
+    console.print("\n[bold blue]PART G — Final Merged GN-Level Dataset[/bold blue]")
+    master_pipeline = GNMasterPipeline(logger=logger)
+    gn_master_df = master_pipeline.build_gn_master_dataset(
+        gn_gdf, biz_summary_df, access_summary_df, poi_dist_summary_df
+    )
+    console.print(f"[bold green][OK] Produced final merged dataset: output/gn_division_master_dataset.csv ({len(gn_master_df)} rows).[/bold green]")
+
+    # Part H: Validation
+    console.print("\n[bold blue]PART H — Validation Suite[/bold blue]")
+    validator = DSGNValidator(logger=logger)
+    val_results = validator.validate_pipeline(
+        gn_gdf, ds_gdf, ds_poi_master_df, gn_master_df
+    )
+
+    table = Table(title="DS/GN Data Pipeline Validation Results")
+    table.add_column("Rule ID", style="cyan")
+    table.add_column("Validation Rule", style="white")
+    table.add_column("Status", style="bold green")
+    table.add_column("Details", style="yellow")
+
+    for res in val_results:
+        status_style = "bold green" if res["Passed"] else "bold red"
+        status_text = "PASSED" if res["Passed"] else "FLAGGED"
+        table.add_row(res["Rule_ID"], res["Rule"], f"[{status_style}]{status_text}[/{status_style}]", res["Details"])
+
+    console.print(table)
+    console.print("\n[bold green]=== DS DIVISION / GN DIVISION PIPELINE COMPLETED SUCCESSFULLY ===[/bold green]")
 
 
 if __name__ == "__main__":
