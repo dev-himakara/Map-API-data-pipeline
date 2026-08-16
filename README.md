@@ -8,7 +8,11 @@ This pipeline integrates official Grama Niladhari (GN) division administrative b
 
 ## 🏛️ 4-Tier Spatial Hierarchy Architecture
 
-$$\text{Destination\_Theme} \longrightarrow \text{District} \longrightarrow \text{GN\_Cluster (Location\_ID)} \longrightarrow \text{GN\_Division (Sub-Zone)} \longrightarrow \text{Business / POI}$$
+<div style="overflow-x: auto; white-space: nowrap;">
+
+Destination_Theme → District → GN_Cluster (Location_ID) → GN_Division (Sub-Zone) → Business /POI
+
+</div>
 
 1. **Destination_Theme**: Regional tourism zone classification (*Coastal, Hill_Country, Heritage, Urban, Emerging*).
 2. **District**: Administrative District (*Matara, Galle, Kandy, etc.*).
