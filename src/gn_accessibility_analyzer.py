@@ -5,7 +5,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
 import geopandas as gpd
 import shapely.geometry as sg
-from shapely.ops import nearest_points
+from shapely.ops import nearest_points, transform
 import pyproj
 
 from src.utils import haversine_distance
@@ -168,10 +168,12 @@ out body geom qt;
                     egeom = sg.Point(elon, elat) if (elon and elat) else None
                 elif etype in ("way", "relation") and "geometry" in elem:
                     coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
-                    if len(coords) >= 2:
-                        egeom = sg.LineString(coords) if len(coords) == 2 else sg.Polygon(coords)
-                    else:
+                    if len(coords) < 2:
                         continue
+                    if coords[0] == coords[-1] and len(coords) >= 4:
+                        egeom = sg.Polygon(coords)
+                    else:
+                        egeom = sg.LineString(coords)
                     rep = egeom.representative_point()
                     elat, elon = rep.y, rep.x
                 else:
@@ -208,6 +210,7 @@ out body geom qt;
             min_road_dist_m = float("inf")
 
             transformer = pyproj.Transformer.from_crs("EPSG:4326", self.projected_crs, always_xy=True)
+            rep_gn_metric = transform(transformer.transform, sg.Point(gn_lon, gn_lat))
 
             for rd in main_roads:
                 # Check spatial intersection
@@ -217,12 +220,11 @@ out body geom qt;
                 # Calculate geodesic / projected distance to road linestring
                 try:
                     rd_metric = transform(transformer.transform, rd["geom"])
-                    rep_gn_metric = transform(transformer.transform, sg.Point(gn_lon, gn_lat))
                     dist = rep_gn_metric.distance(rd_metric)
                     if dist < min_road_dist_m:
                         min_road_dist_m = dist
-                except Exception:
-                    pass
+                except Exception as e:
+                    self.logger.debug(f"Failed to calculate distance to road segment: {e}")
 
             dist_main_road_m = round(min_road_dist_m, 2) if min_road_dist_m != float("inf") else None
 
