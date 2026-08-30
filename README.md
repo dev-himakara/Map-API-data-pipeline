@@ -1,147 +1,210 @@
-# Tourism SME Location Data Collection & Baseline Aggregation Pipeline
+# Tourism SME & Spatial Data Collection Pipeline (DS/GN Model)
 
-A robust, reproducible, and beginner-friendly data collection, spatial enrichment, feature engineering, and baseline aggregation pipeline built for research on **Tourism Small and Medium Enterprises (SMEs)** in Sri Lanka.
+A robust, reproducible, and beginner-friendly data collection, spatial join, feature engineering, and baseline aggregation pipeline built for research on **Tourism Small and Medium Enterprises (SMEs)** and infrastructure accessibility in Sri Lanka.
 
-This pipeline integrates official Grama Niladhari (GN) division administrative boundaries (HDX COD-AB Admin Level 4) from the Survey Department of Sri Lanka to discover, normalize, spatially classify, enrich, and aggregate business records into a **4-tier spatial hierarchy** for **Decision Support Systems (DSS)**, machine learning model training, and econometrics research.
-
----
-
-## 🏛️ 4-Tier Spatial Hierarchy Architecture
-
-<div style="overflow-x: auto; white-space: nowrap;">
-
-Destination_Theme → District → GN_Cluster (Location_ID) → GN_Division (Sub-Zone) → Business /POI
-
-</div>
-
-1. **Destination_Theme**: Regional tourism zone classification (*Coastal, Hill_Country, Heritage, Urban, Emerging*).
-2. **District**: Administrative District (*Matara, Galle, Kandy, etc.*).
-3. **GN_Cluster (Location_ID)**: Primary tourism destination cluster (*e.g., Mirissa `T001`, Hikkaduwa `T002`*).
-4. **GN_Division (Sub-Zone)**: Authoritative Grama Niladhari division administrative sub-zone (*e.g., Mirissa Udupila `LK3239180`*).
-5. **Business / POI**: Focal SME business or permanent OpenStreetMap tourist attraction point.
-
-> 💡 **Single Source of Truth**: [`input/town_sampling_frame.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/town_sampling_frame.csv) is the single source of truth. The sub-zone configuration is derived 100% in-memory against `lka_admin4.geojson` with zero manual config overhead.
+This pipeline operates on two official, government-defined spatial administrative layers from the Survey Department of Sri Lanka:
+- **DS Division (Divisional Secretariat)**: Top-level administrative selection and query boundary (e.g., Weligama `LK3239`).
+- **GN Division (Grama Niladhari)**: Authoritative local administrative sub-unit (e.g., Mirissa Udupila `LK3239180`) — the primary unit of spatial join, feature computation, accessibility analysis, and POI distance calculation.
 
 ---
 
-## 💡 Pipeline Execution Workflow
+## 📘 Beginner's Guide: Core Concepts
 
-```mermaid
-flowchart TD
-    Step1["1. validate-inputs & validate-boundaries\n(Validate input CSVs & ADM4 boundary GeoJSON)"] --> Step2["2. prepare-locations\n(Generate dissolved polygons & search grid radiuses)"]
-    Step2 --> Step3["3. collect\n(Query Google Places API for focal SMEs)"]
-    Step3 --> Step4["4. process & validate-data\n(Deduplicate, compute competitor counts, & clean cases)"]
-    Step4 --> Step5["5. enrich-osm-poi\n(Harvest OSM POIs & compute 6 group-level features across 3 radii)"]
-    Step5 --> Step6["6. process-gn-subzones\n(Assign 4-tier GN hierarchy, export master CSVs, & run 11-check validation suite)"]
-    Step6 --> Step7["7. aggregate-baseline & export-geojson (Optional)\n(Build category baseline grid & export GIS GeoJSON)"]
+If you are new to Geographic Information Systems (GIS) or data pipelines, here are the key concepts used in this project:
+
+1. **DS Division (Admin Level 3)**:
+   - Sri Lanka is divided into Divisional Secretariat (DS) divisions.
+   - In this pipeline, DS divisions act as the high-level input filter. You can choose which DS divisions to harvest data for (e.g., Weligama, Hikkaduwa, Ella).
+
+2. **GN Division (Admin Level 4)**:
+   - Each DS division contains multiple smaller Grama Niladhari (GN) divisions (sub-units).
+   - All business density metrics, bus stop counts, main road crossings, and attraction distance metrics are calculated at this fine-grained GN division level.
+
+3. **Point-On-Surface (`representative_point()`)**:
+   - Standard centroid calculations for curved or horseshoe-shaped administrative boundaries can sometimes fall outside the actual land polygon (e.g., in a bay or ocean).
+   - We calculate a guaranteed **Point-On-Surface** strictly inside the land polygon of every GN and DS division to compute accurate distances.
+
+4. **Projected Equal-Area Metric CRS (`EPSG:5234`)**:
+   - Latitudes and longitudes (`EPSG:4326`) use degrees, which cannot be used directly for accurate area calculations in square kilometers ($km^2$).
+   - We reproject all geographic shapes into Sri Lanka's national projected coordinate system (**Kandawala / SLD99 - `EPSG:5234`**) to compute exact areas in $km^2$ and densities per $km^2$.
+
+5. **Multi-Source Data Integration**:
+   - **Google Maps (Google Places API)**: Discovers active SME businesses across 5 categories (Accommodation, Food & Beverage, Wellness, Retail/Handicrafts, Activity/Tours).
+   - **OpenStreetMap (Overpass API)**: Harvesters accessibility features (bus stops, main roads, railway stations, taxi stands) and permanent tourist attractions (beaches, viewpoints, nature reserves, temples, heritage sites).
+
+---
+
+## 🎯 Target DS Division Selection (`input/ds_division_selection.csv`)
+
+You can manually specify which DS divisions to process by editing [`input/ds_division_selection.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/ds_division_selection.csv). Set `Selected` to `Yes` for target divisions.
+
+### Standard Reference Table of Key Tourism DS Divisions:
+
+| District Name | DS Division ID | Official DS Division Name | Tourism Hub Highlights |
+|---|---|---|---|
+| **Matara** | `LK3239` | **Weligama** | Mirissa Beach, Weligama Beach, surfing spots, coastal railway line |
+| **Galle** | `LK3136` | **Hikkaduwa** | Coral reef, diving centers, beach tourism strip |
+| **Galle** | `LK3154` | **Habaraduwa** | Unawatuna Beach, Koggala Lake & coastal resort hub |
+| **Matara** | `LK3242` | **Matara Four Gravets** | Urban commercial center, Fort & coastal hub |
+| **Hambantota** | `LK3333` | **Tangalle** | Southern beaches, lagoon assets, coastal tourism |
+| **Badulla** | `LK8136` | **Ella** | Nine Arches Bridge, Ella Rock, mountain adventure hub |
+| **Nuwara Eliya** | `LK2312` | **Nuwara Eliya** | Lake Gregory, tea plantations, hill country resort hub |
+
+> ⚠️ **Important Note on DS Division IDs**: Always use the official Admin 3 ID from `lka_admin3.geojson` (e.g. `LK3239` for Weligama, not `LK3203` which is Pitabaddara).
+
+---
+
+## 🚀 Execution Guide & Command Order
+
+Run all commands from the project root folder using PowerShell or Command Prompt.
+
+### Step 1: Environment Setup
+Ensure Python 3.10+ is installed and install required packages:
+```bash
+pip install -r requirements.txt
+```
+Copy `.env.example` to `.env` and set your Google Places API Key:
+```env
+GOOGLE_PLACES_API_KEY=your_actual_google_places_api_key_here
 ```
 
----
+### Step 2: Configure Target DS Divisions
+Open [`input/ds_division_selection.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/ds_division_selection.csv) and set `Selected = Yes` for the DS divisions you wish to harvest.
 
-## 🚀 Data Pipeline CLI Command Reference
+### Step 3: Execute the Data Pipeline
 
-Run commands from the project root directory using `python -m src.main <command-name>`:
+#### Option A — Process All Selected DS Divisions in `ds_division_selection.csv`:
+```bash
+python -m src.main run-ds-gn-pipeline
+```
 
-| Execution Order | Exact CLI Command | Description & Role in Pipeline | Useful Flags / Options |
-|---|---|---|---|
-| **Step 1** | `python -m src.main validate-inputs` | Validates schema of `town_sampling_frame.csv` and `category_queries.csv`. | N/A |
-| **Step 2** | `python -m src.main validate-boundaries` | Validates ADM4 boundary shapefile/GeoJSON, CRS projection (`EPSG:5234`), and mapped P-codes. | N/A |
-| **Step 3** | `python -m src.main prepare-locations` | Dissolves GN boundaries into location polygons and computes interior search coordinates and radiuses. | N/A |
-| **Step 4** | `python -m src.main collect` | Harvests candidate SMEs from Google Places API (New) across canonical categories. | `--dry-run` (Preview plan)<br>`--yes` / `-y` (Auto-confirm)<br>`--town-id T001` (Filter location)<br>`--category Accommodation` (Filter category) |
-| **Step 5** | `python -m src.main process` | Runs spatial point-in-polygon classification, 2km/5km competitor counting, bus distance, & main road distance. | N/A |
-| **Step 6** | `python -m src.main validate-data` | Runs data quality cleaning rules, produces JSON report, and creates `location_level_sme_cases_cleaned.csv`. | N/A |
-| **Step 7** | `python -m src.main enrich-osm-poi` | Harvests OSM POIs, computes 6 group-level features across 3 radii (`Coastal_Asset`, `Nature_Asset`, `Cultural_Attraction`, `Tourism_Activity`, `Transport_Access`, `Visitor_Amenity`), and auto-triggers `process-gn-subzones`. | `--force-refresh` (Bypass OSM cache) |
-| **Step 8** | `python -m src.main process-gn-subzones` | **Master Output Generator**: Spatially assigns businesses/POIs to GN divisions, computes GN division & cluster level profiles, exports versioned datasets, and runs the 11-check validation suite. | `--locations T001` (Filter location) |
-| **Step 9** *(Optional)* | `python -m src.main aggregate-baseline` | Aggregates cleaned business records into location-category baseline profiles (`(Location_ID, SME_Category)`). | N/A |
-| **Step 10** *(Optional)* | `python -m src.main export-geojson` | Exports unified GeoJSON spatial datasets for GIS mapping software (QGIS, ArcGIS, Mapbox). | N/A |
+#### Option B — Target a Specific DS Division (e.g., Weligama `LK3239`):
+```bash
+python -m src.main run-ds-gn-pipeline --ds-id LK3239
+```
 
----
-
-## 🎯 The Five Canonical SME Categories
-
-1. **Accommodation**: Hotels, guest houses, resorts, homestays, hostels, villas.
-2. **Food_Beverage**: Restaurants, cafes, bakeries, juice bars, beach clubs.
-3. **Activity_Tour**: Tour operators, travel agencies, surf schools, diving centers, boat tours.
-4. **Wellness**: Spas, ayurvedic centers, massage centers, yoga retreats.
-5. **Retail_Handicrafts**: Souvenir shops, handicraft stores, gem shops, tea shops, spice shops.
-
----
-
-## 📁 Generated Output Artifacts (`output/`)
-
-All output files are streamlined for **data analysis**, **machine learning model training**, and **Decision Support Systems (DSS)**:
-
-| File Name | Format | Primary Purpose & Contents Included |
-|---|---|---|
-| [`business_level_gn_subzone_enriched_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/business_level_gn_subzone_enriched_dataset.csv) | CSV | **Primary ML Model Training Dataset** (47 features): 4-tier spatial hierarchy, GPS coordinates, `Location_Type`, `Tourism_Tier`, `Tourism_Demand_Score`, Google rating & review counts, 2km/5km competitor density, bus & main road distance, transport hub access, 5 POI asset groups (distance, counts within 2km/5km, diversity), and assignment status flags. |
-| [`osm_tourism_poi_gn_subzone_master.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/osm_tourism_poi_gn_subzone_master.csv) | CSV | **Master Permanent POI Dataset** (20 features): Verified tourist attractions, natural assets, cultural landmarks, transport hubs, amenities, 4-tier spatial hierarchy, and OpenStreetMap ODbL 1.0 attribution. |
-| [`gn_division_profile_lookup.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_profile_lookup.csv) | CSV | **Sub-Zone DSS Lookup Table** (21 features): Aggregated supply volume, competitor counts, business density per km², POI density, attraction count & diversity, amenity count, accessibility profile, and exact area in km² per GN division and category. |
-| [`gn_cluster_profile_lookup.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_cluster_profile_lookup.csv) | CSV | **Cluster-Level Fallback DSS Lookup Table** (16 features): Destination-level aggregated fallback profiles for sparse sub-zones. |
-| [`gn_cluster_subzone_registry.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_cluster_subzone_registry.csv) | CSV | **Spatial Audit Registry** (13 features): Authoritative mapping of active GN divisions to parent clusters, districts, and provinces with boundary versioning. |
-| [`gn_subzone_pipeline_run_summary.md`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_subzone_pipeline_run_summary.md) | Markdown | Summary report detailing PIP assignment statistics and 11-rule validation results. |
-| [`tourism_sme_poi_unified_spatial_dataset.geojson`](file:///e:/Projects/Map%20Api%20Data%20collect/output/tourism_sme_poi_unified_spatial_dataset.geojson) | GeoJSON | Single unified GIS spatial dataset for QGIS / ArcGIS / Mapbox. |
-
----
-
-## 📁 Project Directory Structure
-
-```text
-Map Api Data collect/
-├── README.md                          # Comprehensive pipeline documentation
-├── requirements.txt                    # Python dependencies
-├── .env.example                       # API key configuration template
-│
-├── config/
-│   ├── settings.yaml                  # Pipeline parameters, CRS (EPSG:5234), & quality thresholds
-│   ├── category_mapping.yaml          # Category codes and Google Places primary type mappings
-│   ├── osm_poi_taxonomy.yaml          # Standardized 6 group OSM POI taxonomy
-│   └── field_masks.py                 # Google Places API field mask specifications
-│
-├── input/
-│   ├── admin_boundaries/              # Official HDX COD-AB ADM4 shapefile & GeoJSON (lka_admin4.geojson)
-│   ├── town_sampling_frame.csv        # Single source of truth sampling frame
-│   └── category_queries.csv           # Category search templates
-│
-├── cache/                             # Local HTTP cache (saves API costs)
-│   ├── google_places/                 # Cached Google Places API responses
-│   └── osm_roads/                     # Cached OpenStreetMap road & POI responses
-│
-├── output/                            # Main Deliverables Directory
-│   ├── business_level_gn_subzone_enriched_dataset.csv     (Primary ML Model Training Dataset)
-│   ├── osm_tourism_poi_gn_subzone_master.csv              (Master POI Dataset)
-│   ├── gn_division_profile_lookup.csv                     (Sub-Zone DSS Lookup)
-│   ├── gn_cluster_profile_lookup.csv                      (Cluster Fallback DSS Lookup)
-│   ├── gn_cluster_subzone_registry.csv                    (Spatial Audit Registry)
-│   ├── gn_subzone_pipeline_run_summary.md                 (Validation Summary Report)
-│   ├── location_level_sme_cases_cleaned.csv               (Cleaned Business Cases)
-│   ├── selected_tourism_location_boundaries.geojson        (Dissolved Location Polygons)
-│   └── tourism_sme_poi_unified_spatial_dataset.geojson    (Unified GIS File)
-│
-├── src/
-│   ├── main.py                        # Typer CLI entry point
-│   ├── gn_subzone_manager.py          # 4-tier spatial hierarchy, PIP assignment, & GN profile engine
-│   ├── osm_poi_enricher.py            # OSM POI harvest & 6 group-level feature calculation engine
-│   ├── boundary_loader.py             # ADM4 boundary loader & search grid generator
-│   ├── config_loader.py               # YAML configuration & environment validator
-│   ├── google_places_client.py        # REST client for Google Places API (New)
-│   ├── overpass_client.py             # REST client for OSM Overpass API
-│   ├── osm_harvest_client.py          # Cached OSM POI harvest client
-│   ├── competitor_calculator.py       # BallTree Haversine competitor count engine (Self-excluding)
-│   ├── road_distance_calculator.py    # Metric road distance engine (Shapely + EPSG:5234)
-│   ├── validator.py                   # Point-in-polygon spatial classification engine
-│   └── geojson_exporter.py            # GIS GeoJSON export engine
-│
-└── tests/                             # Pytest automated test suite (19 unit tests)
+#### Option C — Force Fresh Live API Requests (Bypass local HTTP cache):
+```bash
+python -m src.main run-ds-gn-pipeline --ds-id LK3239 --no-resume
 ```
 
 ---
 
 ## 🧪 Automated Testing
 
-To run the complete unit test suite across spatial predicates, boundary dissolving, and competitor counting:
+To run the automated pytest verification suite (tests spatial point-in-polygon logic, bus stop deduplication, area calculations, and validation rules):
 
 ```bash
-python -m pytest
+python -m pytest tests/test_ds_gn_pipeline.py
 ```
 
-All 19 tests execute in under 3 seconds!
+---
+
+## 🧱 8-Stage Pipeline Architecture (Parts A – H)
+
+```mermaid
+flowchart TD
+    A["Part A: Boundary Preparation\n(Load lka_admin3 & lka_admin4, compute Point-on-Surface)"] --> B["Part B: Business Collection\n(Query Google Places API per GN division)"]
+    B --> C["Part C: Business Summarizer\n(Compute category counts & densities per km²)"]
+    C --> D["Part D: Accessibility Analyzer\n(Query OSM for bus stops, roads, rail, & taxi)"]
+    D --> E["Part E: DS POI Harvester\n(Harvest 4 attraction groups from OSM & classify)"]
+    E --> F["Part F: POI Distance Summary\n(Compute geodesic distances & 2km/5km POI counts)"]
+    F --> G["Part G: Merged Master Dataset\n(Unite Parts C, D, & F into gn_division_master_dataset.csv)"]
+    G --> H["Part H: Validation Suite\n(Execute 7 automated quality checks H.1 - H.7)"]
+```
+
+### Stage Details:
+
+1. **Part A — Boundary Preparation (`src/ds_gn_boundary_manager.py`)**:
+   - Loads `lka_admin3.geojson` (DS boundaries) and `lka_admin4.geojson` (GN boundaries).
+   - Computes `representative_point()` (Point-On-Surface) for 14,043 GN divisions and 339 DS divisions.
+
+2. **Part B — Business Collection (`src/gn_business_collector.py`)**:
+   - Queries Google Places API per GN division across 5 SME categories (**Accommodation**, **Food_Beverage**, **Wellness**, **Retail_Handicrafts**, **Activity_Tour**).
+   - Performs Point-in-Polygon joins and snaps out-of-boundary locations to nearest GN division.
+
+3. **Part C — Business Summarizer (`src/gn_business_summarizer.py`)**:
+   - Computes flat business counts and density per $km^2$ using projected equal-area CRS `EPSG:5234`.
+
+4. **Part D — Accessibility Data (`src/gn_accessibility_analyzer.py` & `src/overpass_client.py`)**:
+   - Queries OSM Overpass API for bus stops, bus stations, main roads (`trunk`, `primary`, `secondary`), railway stations, and taxi stands.
+   - Deduplicates opposite-direction bus stops within a 50m threshold.
+   - Computes `Bus_Stop_Count`, `Bus_Stop_Density_per_km2`, `Main_Road_Crosses_GN` (boolean 1/0), `Distance_to_Nearest_Main_Road_m`, `Has_Railway_Station` (boolean 1/0), `Distance_to_Nearest_Railway_Station_m`, and `Distance_to_Nearest_Taxi_Stand_m`.
+
+5. **Part E — DS POI & Attraction Harvester (`src/ds_poi_harvester.py`)**:
+   - Harvester tourist attraction POIs per DS division using fast key-grouped Overpass QL query (`out center qt;`).
+   - Classifies POIs into 4 attraction groups (**Coastal_Asset**, **Nature_Asset**, **Cultural_Attraction**, **Tourism_Activity**) using [`config/osm_poi_taxonomy.yaml`](file:///e:/Projects/Map%20Api%20Data%20collect/config/osm_poi_taxonomy.yaml). Excludes general infrastructure (`Visitor_Amenity`, `Transport_Access`).
+
+6. **Part F — POI Distance Summary (`src/gn_poi_distance_calculator.py`)**:
+   - Computes geodesic distance from each GN Point-on-Surface to nearest attraction group and calculates POI counts within 2km and 5km radiuses.
+
+7. **Part G — Merged Master Dataset (`src/gn_master_pipeline.py`)**:
+   - Combines business summaries, accessibility metrics, and POI distance summaries into [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv).
+
+8. **Part H — Validation Suite (`src/ds_gn_validator.py`)**:
+   - Executes 7 automated validation checks (H.1 – H.7) to verify polygon containment, non-negative densities, CRS projections, and taxonomy filtering.
+
+---
+
+## 📁 Output Deliverables Directory (`output/`)
+
+All generated datasets are stored in the `output/` directory:
+
+| Deliverable File | Description & Contents Included | Primary Use Case |
+|---|---|---|
+| [`output/business_records_gn.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/business_records_gn.csv) | Raw SME business records collected from Google Places API assigned to GN division IDs with rating & review counts. | SME location profiling & spatial analysis |
+| [`output/gn_business_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_business_summary.csv) | GN-level flat counts & densities per $km^2$ across 5 SME categories. | Supply-side density modeling |
+| [`output/gn_accessibility_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_accessibility_summary.csv) | Deduplicated bus stop density, main road crossing flag (`1`/`0`), distance to main roads, railway station availability (`1`/`0`), railway station distance, and taxi stand distance. | Transport accessibility & infrastructure research |
+| [`output/ds_poi_attraction_master.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/ds_poi_attraction_master.csv) | Master tourist attraction POI dataset classified into Coastal, Nature, Cultural, and Activity groups with Point-on-Surface & area metrics. | Attraction inventory & spatial clustering |
+| [`output/gn_poi_distance_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_poi_distance_summary.csv) | Geodesic distances from GN centers to nearest POI groups and 2km / 5km count radiuses. | Demand-side proximity & accessibility features |
+| [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv) | **Unified Master Dataset**: Merged dataset containing all business, accessibility, and attraction features per GN division. | **Primary Dataset for Machine Learning & DSS** |
+
+---
+
+## 📁 Project Structure
+
+```text
+Map Api Data collect/
+├── README.md                          # Comprehensive pipeline guide (This file)
+├── requirements.txt                    # Python package dependencies
+├── .env.example                       # API key configuration template
+│
+├── config/
+│   ├── settings.yaml                  # Pipeline parameters, CRS (EPSG:5234), & thresholds
+│   ├── category_mapping.yaml          # SME categories & Google Places type mappings
+│   └── osm_poi_taxonomy.yaml          # Standardized OSM POI taxonomy rules
+│
+├── input/
+│   ├── admin_boundaries/              # Official boundary GeoJSON files
+│   │   ├── lka_admin3.geojson         # DS Division boundaries (Admin Level 3)
+│   │   └── lka_admin4.geojson         # GN Division boundaries (Admin Level 4)
+│   └── ds_division_selection.csv      # Configurable DS division target selection frame
+│
+├── cache/                             # Local HTTP cache (Reduces API costs)
+│   ├── google_places/                 # Cached Google Places API responses
+│   └── osm_roads/                     # Cached OpenStreetMap Overpass API responses
+│
+├── output/                            # Generated Output Deliverables Directory
+│   ├── business_records_gn.csv
+│   ├── gn_business_summary.csv
+│   ├── gn_accessibility_summary.csv
+│   ├── ds_poi_attraction_master.csv
+│   ├── gn_poi_distance_summary.csv
+│   └── gn_division_master_dataset.csv
+│
+├── src/
+│   ├── main.py                        # Typer CLI entry point (run-ds-gn-pipeline)
+│   ├── ds_gn_boundary_manager.py      # Part A: GeoJSON boundary loader & Point-on-Surface engine
+│   ├── gn_business_collector.py       # Part B: Google Places API harvester & PIP join engine
+│   ├── gn_business_summarizer.py      # Part C: Business count & density engine (EPSG:5234)
+│   ├── gn_accessibility_analyzer.py   # Part D: OSM transport & accessibility analyzer
+│   ├── ds_poi_harvester.py            # Part E: DS-level attraction POI harvester & classifier
+│   ├── gn_poi_distance_calculator.py  # Part F: Geodesic distance & radius count engine
+│   ├── gn_master_pipeline.py          # Part G: Master dataset merger
+│   ├── ds_gn_validator.py             # Part H: 7-check automated validation suite
+│   ├── overpass_client.py             # Overpass REST client with endpoint rotator
+│   └── utils.py                       # Logging, caching, & spatial utility helpers
+│
+└── tests/                             # Pytest automated test suite
+    └── test_ds_gn_pipeline.py
+```
