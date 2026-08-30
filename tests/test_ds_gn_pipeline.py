@@ -4,7 +4,7 @@ import geopandas as gpd
 import shapely.geometry as sg
 from unittest.mock import MagicMock
 
-from src.ds_gn_boundary_manager import load_and_prepare_ds_gn_boundaries, compute_equal_area_km2
+from src.ds_gn_boundary_manager import load_and_prepare_ds_gn_boundaries, compute_equal_area_km2, load_ds_selection_frame
 from src.gn_business_collector import GNBusinessCollector
 from src.gn_business_summarizer import GNBusinessSummarizer
 from src.gn_accessibility_analyzer import GNAccessibilityAnalyzer
@@ -32,7 +32,7 @@ def sample_polygons():
         "geometry": [poly1, poly2]
     }, crs="EPSG:4326")
 
-    # Reps
+    # Representative Points
     gn_reps = gn_gdf.geometry.representative_point()
     gn_gdf["GN_PointOnSurface_Lon"] = gn_reps.x
     gn_gdf["GN_PointOnSurface_Lat"] = gn_reps.y
@@ -53,11 +53,11 @@ def sample_polygons():
 
 def test_point_on_surface_containment(sample_polygons):
     gn_gdf, ds_gdf = sample_polygons
-    for idx, row in gn_gdf.iterrows():
+    for _, row in gn_gdf.iterrows():
         pt = sg.Point(row["GN_PointOnSurface_Lon"], row["GN_PointOnSurface_Lat"])
         assert row["geometry"].contains(pt)
 
-    for idx, row in ds_gdf.iterrows():
+    for _, row in ds_gdf.iterrows():
         pt = sg.Point(row["DS_PointOnSurface_Lon"], row["DS_PointOnSurface_Lat"])
         assert row["geometry"].contains(pt)
 
@@ -114,6 +114,52 @@ def test_taxonomy_filter_exclusion():
 
     res_transport = harvester.classify_element({"amenity": "bus_station"})
     assert res_transport is None  # Excluded from Part E (handled in Part D)
+
+
+def test_gn_poi_distance_calculator(sample_polygons):
+    gn_gdf, _ = sample_polygons
+    poi_df = pd.DataFrame([
+        {
+            "OSM_UID": "node_1",
+            "POI_Group": "Coastal_Asset",
+            "Geometry_Type": "node",
+            "POI_PointOnSurface_Lat": 6.005,
+            "POI_PointOnSurface_Lon": 80.005,
+            "Primary_GN_Division_ID": "GN001",
+            "DS_Division_ID": "DS01"
+        }
+    ])
+
+    calc = GNPOIDistanceCalculator(logger=logger)
+    dist_summary = calc.compute_gn_poi_distances(gn_gdf, poi_df)
+
+    assert "Distance_to_Nearest_Coastal_Asset_m" in dist_summary.columns
+    assert "Count_Coastal_Asset_within_2km" in dist_summary.columns
+    assert "Count_Coastal_Asset_within_5km" in dist_summary.columns
+
+
+def test_gn_master_pipeline_merger(sample_polygons):
+    gn_gdf, _ = sample_polygons
+    biz_summary = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "GN_Area_km2": 1.5, "Total_Business_Count": 3},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "GN_Area_km2": 2.0, "Total_Business_Count": 1}
+    ])
+    access_summary = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Bus_Stop_Count": 2, "Has_Railway_Station": 1},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Bus_Stop_Count": 0, "Has_Railway_Station": 0}
+    ])
+    poi_summary = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 120.0},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 850.0}
+    ])
+
+    pipeline = GNMasterPipeline(logger=logger)
+    master_df = pipeline.build_gn_master_dataset(gn_gdf, biz_summary, access_summary, poi_summary)
+
+    assert len(master_df) == 2
+    assert "Total_Business_Count" in master_df.columns
+    assert "Bus_Stop_Count" in master_df.columns
+    assert "Distance_to_Nearest_Coastal_Asset_m" in master_df.columns
 
 
 def test_ds_gn_validator(sample_polygons):
