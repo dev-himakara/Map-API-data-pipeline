@@ -27,6 +27,7 @@ from src.ds_poi_harvester import DSPOIHarvester
 from src.gn_poi_distance_calculator import GNPOIDistanceCalculator
 from src.gn_master_pipeline import GNMasterPipeline
 from src.ds_gn_validator import DSGNValidator
+from src.db_exporter import SupabasePostGISExporter
 
 app = typer.Typer(
     help="Tourism SME & Accessibility Data Collection Pipeline CLI (DS/GN Division Model)"
@@ -51,6 +52,11 @@ def run_ds_gn_pipeline(
         False,
         "--dry-run",
         help="Preview planned operations without executing live network requests."
+    ),
+    db_export: bool = typer.Option(
+        False,
+        "--db-export",
+        help="Export live pipeline outputs to Supabase / PostgreSQL + PostGIS database."
     )
 ):
     """
@@ -173,7 +179,39 @@ def run_ds_gn_pipeline(
         table.add_row(res["Rule_ID"], res["Rule"], f"[{status_style}]{status_text}[/{status_style}]", res["Details"])
 
     console.print(table)
+
+    # Optional PostGIS Database Export
+    if db_export:
+        console.print("\n[bold blue]PART I — Cloud PostGIS Database Export (Supabase)[/bold blue]")
+        try:
+            db_exporter = SupabasePostGISExporter(logger=logger)
+            results = db_exporter.sync_from_output_dir(gn_gdf=gn_gdf)
+            for tbl, ok in results.items():
+                status_str = "[bold green]SYNCED[/bold green]" if ok else "[bold red]FAILED[/bold red]"
+                console.print(f" - Table [yellow]{tbl}[/yellow]: {status_str}")
+        except Exception as e:
+            console.print(f"[bold red]Database Sync Failed:[/bold red] {e}")
+
     console.print("\n[bold green]=== DS DIVISION / GN DIVISION PIPELINE COMPLETED SUCCESSFULLY ===[/bold green]")
+
+
+@app.command()
+def sync_db():
+    """
+    Manually syncs generated pipeline output datasets and boundaries to Supabase PostgreSQL + PostGIS.
+    """
+    console.print("\n[bold cyan]=== SYNCING OUTPUTS TO SUPABASE POSTGIS DATABASE ===[/bold cyan]")
+    loader = ConfigLoader()
+    gn_gdf, _, _ = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
+    try:
+        db_exporter = SupabasePostGISExporter(logger=logger)
+        results = db_exporter.sync_from_output_dir(gn_gdf=gn_gdf)
+        for tbl, ok in results.items():
+            status_str = "[bold green]SYNCED[/bold green]" if ok else "[bold red]FAILED[/bold red]"
+            console.print(f" - Table [yellow]{tbl}[/yellow]: {status_str}")
+        console.print("\n[bold green]Database sync completed successfully![/bold green]")
+    except Exception as e:
+        console.print(f"\n[bold red]Database sync failed:[/bold red] {e}")
 
 
 @app.command()

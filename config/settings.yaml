@@ -108,3 +108,12 @@ baseline_aggregation:
     review_count: "Google_Review_Count"
     spatial_classification: "Spatial_Classification"
 
+database:
+  auto_create_postgis_extension: true
+  export_srid: 4326
+  table_names:
+    gn_master: "gn_division_master"
+    gn_boundaries: "admin_gn_boundaries"
+    sme_businesses: "sme_business_records"
+    ds_attractions: "ds_poi_attractions"
+
