@@ -56,47 +56,93 @@ You can manually specify which DS divisions to process by editing [`input/ds_div
 
 ## 🚀 Execution Guide & Command Order
 
-Run all commands from the project root folder using PowerShell or Command Prompt.
+Execute commands from the project root folder using PowerShell or Command Prompt.
 
 ### Step 1: Environment Setup
-Ensure Python 3.10+ is installed and install required packages:
+Ensure Python 3.10+ is installed and install required dependencies:
 ```bash
 pip install -r requirements.txt
 ```
-Copy `.env.example` to `.env` and set your Google Places API Key:
+Copy `.env.example` to `.env` and configure your credentials:
 ```env
 GOOGLE_PLACES_API_KEY=your_actual_google_places_api_key_here
+SUPABASE_URL=your_supabase_project_url        # Optional: for PostGIS cloud export
+SUPABASE_SERVICE_KEY=your_service_role_key   # Optional: for PostGIS cloud export
 ```
 
-### Step 2: Configure Target DS Divisions
+### Step 2: Configure & Inspect Target DS Divisions
 Open [`input/ds_division_selection.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/ds_division_selection.csv) and set `Selected = Yes` for the DS divisions you wish to harvest.
 
-### Step 3: Execute the Data Pipeline
-
-#### Option A — Process All Selected DS Divisions in `ds_division_selection.csv`:
+To verify your active selection in the terminal:
 ```bash
-python -m src.main run-ds-gn-pipeline
+python -m src.main show-selection
 ```
 
-#### Option B — Target a Specific DS Division (e.g., Weligama `LK3239`):
+### Step 3: Validate Official Boundary Files
+Verifies that `input/admin_boundaries/lka_admin3.geojson` (DS boundaries) and `input/admin_boundaries/lka_admin4.geojson` (GN boundaries) load correctly and have valid topology:
+```bash
+python -m src.main validate-boundaries
+```
+
+### Step 4: Run Automated Tests
+Runs the offline test suite (25 tests covering spatial bounding box checks, inclusive bounds, coordinate sanity diagnostics, bus stop deduplication, and pipeline mergers):
+```bash
+# Run all tests across the project
+python -m pytest -v
+
+# Run only spatial bounding-box & coordinate sanity tests
+python -m pytest tests/test_spatial_bounds.py -v
+
+# Run only pipeline logic tests
+python -m pytest tests/test_ds_gn_pipeline.py -v
+```
+
+### Step 5: Execute the Data Pipeline (`run-ds-gn-pipeline`)
+
+#### Option A: Target a Specific DS Division (Recommended for focused harvesting)
+Runs Parts A through H for a specific DS division (e.g., Weligama `LK3239`):
 ```bash
 python -m src.main run-ds-gn-pipeline --ds-id LK3239
 ```
 
-#### Option C — Force Fresh Live API Requests (Bypass local HTTP cache):
+#### Option B: Process All Selected DS Divisions from `ds_division_selection.csv`
+Harvests data for all DS divisions marked `Selected = Yes`:
+```bash
+python -m src.main run-ds-gn-pipeline
+```
+
+#### Option C: Preview Operations Without Network Calls (`--dry-run`)
+Prepares boundaries, points-on-surface, and target counts without issuing Google Places or OSM Overpass API requests:
+```bash
+python -m src.main run-ds-gn-pipeline --ds-id LK3239 --dry-run
+```
+
+#### Option D: Force Fresh Live API Requests (Bypass Local Cache)
+By default, the pipeline uses local cache (`--resume`). Use `--no-resume` to bypass the cache and fetch fresh live data:
 ```bash
 python -m src.main run-ds-gn-pipeline --ds-id LK3239 --no-resume
 ```
 
----
-
-## 🧪 Automated Testing
-
-To run the automated pytest verification suite (tests spatial point-in-polygon logic, bus stop deduplication, area calculations, and validation rules):
-
+#### Option E: Run Pipeline and Automatically Export to Supabase / PostGIS
+Runs the complete pipeline and automatically uploads the output datasets and geometries to your Supabase PostgreSQL database:
 ```bash
-python -m pytest tests/test_ds_gn_pipeline.py
+python -m src.main run-ds-gn-pipeline --ds-id LK3239 --db-export
 ```
+
+### Step 6: (Optional) Manually Sync Outputs to Database (`sync-db`)
+If you have already generated datasets in the `output/` folder and want to upload them to Supabase PostgreSQL + PostGIS without re-running data collection:
+```bash
+python -m src.main sync-db
+```
+
+### 💡 Quick Flag Reference for `run-ds-gn-pipeline`
+
+| Flag | Default | Description |
+|---|---|---|
+| `--ds-id <ID>` | `None` | Restricts pipeline execution to a single DS division ID (e.g. `LK3239`). |
+| `--resume` / `--no-resume` | `--resume` | Controls whether to read from local API response cache. |
+| `--dry-run` | `False` | Validates boundaries and previews scope without making network calls. |
+| `--db-export` | `False` | Automatically uploads generated outputs to Supabase / PostGIS upon completion. |
 
 ---
 
@@ -142,7 +188,7 @@ flowchart TD
    - Combines business summaries, accessibility metrics, and POI distance summaries into [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv).
 
 8. **Part H — Validation Suite (`src/ds_gn_validator.py`)**:
-   - Executes 7 automated validation checks (H.1 – H.7) to verify polygon containment, non-negative densities, CRS projections, and taxonomy filtering.
+   - Executes 8 automated validation checks (H.1 – H.8) to verify polygon containment, non-negative densities, CRS projections, taxonomy filtering, and coordinate alignment with the operational bounding box (`[5.91, 9.83] N`, `[79.52, 81.88] E`).
 
 ---
 
@@ -170,7 +216,7 @@ Map Api Data collect/
 ├── .env.example                       # API key configuration template
 │
 ├── config/
-│   ├── settings.yaml                  # Pipeline parameters, CRS (EPSG:5234), & thresholds
+│   ├── settings.yaml                  # Pipeline parameters, operational bbox, CRS (EPSG:5234), & thresholds
 │   ├── category_mapping.yaml          # SME categories & Google Places type mappings
 │   └── osm_poi_taxonomy.yaml          # Standardized OSM POI taxonomy rules
 │
@@ -193,7 +239,8 @@ Map Api Data collect/
 │   └── gn_division_master_dataset.csv
 │
 ├── src/
-│   ├── main.py                        # Typer CLI entry point (run-ds-gn-pipeline)
+│   ├── main.py                        # Typer CLI entry point (run-ds-gn-pipeline, sync-db, show-selection, etc.)
+│   ├── spatial_bounds.py              # Centralized OperationalBBox & coordinate sanity validation engine
 │   ├── ds_gn_boundary_manager.py      # Part A: GeoJSON boundary loader & Point-on-Surface engine
 │   ├── gn_business_collector.py       # Part B: Google Places API harvester & PIP join engine
 │   ├── gn_business_summarizer.py      # Part C: Business count & density engine (EPSG:5234)
@@ -201,10 +248,14 @@ Map Api Data collect/
 │   ├── ds_poi_harvester.py            # Part E: DS-level attraction POI harvester & classifier
 │   ├── gn_poi_distance_calculator.py  # Part F: Geodesic distance & radius count engine
 │   ├── gn_master_pipeline.py          # Part G: Master dataset merger
-│   ├── ds_gn_validator.py             # Part H: 7-check automated validation suite
+│   ├── ds_gn_validator.py             # Part H: 8-check automated validation suite (H.1 - H.8)
+│   ├── db_exporter.py                 # Optional: Supabase PostgreSQL + PostGIS cloud synchronization
 │   ├── overpass_client.py             # Overpass REST client with endpoint rotator
 │   └── utils.py                       # Logging, caching, & spatial utility helpers
 │
-└── tests/                             # Pytest automated test suite
-    └── test_ds_gn_pipeline.py
+└── tests/                             # Pytest automated test suite (25 offline tests)
+    ├── test_spatial_bounds.py         # Operational bbox, inclusive boundaries, & coordinate diagnostic tests
+    ├── test_ds_gn_pipeline.py         # Pipeline logic, bus stop deduplication, & taxonomy tests
+    ├── test_haversine.py              # Geodesic distance unit tests
+    └── test_db_exporter.py            # PostGIS database export unit tests
 ```
