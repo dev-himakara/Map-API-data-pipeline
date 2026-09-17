@@ -18,7 +18,7 @@ class OverpassClient:
         overpass_url: str = "https://overpass-api.de/api/interpreter",
         fallback_urls: list = None,
         request_delay_seconds: float = 1.0,
-        timeout_seconds: int = 30,
+        timeout_seconds: int = 90,
         max_retries: int = 2
     ):
         self.cache_manager = cache_manager
@@ -80,7 +80,6 @@ class OverpassClient:
         self.failed_request_count += 1
         self.logger.error(f"All Overpass endpoints failed for Key={cache_key}.")
         empty_data = {"elements": []}
-        self.cache_manager.save_osm_roads_cache(cache_key, empty_data)
         return empty_data
 
     def fetch_town_roads(

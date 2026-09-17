@@ -87,13 +87,14 @@ class DSPOIHarvester:
 
         clauses = []
         for k, vals in key_vals.items():
-            pattern = "|".join(sorted(vals))
-            clauses.append(f'nwr["{k}"~"{pattern}"](around:{int(radius_m)},{lat},{lon});')
+            for v in sorted(vals):
+                clauses.append(f'nwr["{k}"="{v}"](around:{int(radius_m)},{lat},{lon});')
         for wk in sorted(wildcard_keys):
             clauses.append(f'nwr["{wk}"](around:{int(radius_m)},{lat},{lon});')
 
         query_body = "\n  ".join(clauses)
-        full_query = f"""[out:json][timeout:30];
+        timeout = getattr(self.overpass_client, "timeout_seconds", 90)
+        full_query = f"""[out:json][timeout:{timeout}];
 (
   {query_body}
 );
