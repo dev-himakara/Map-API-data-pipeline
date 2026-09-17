@@ -162,7 +162,7 @@ def run_ds_gn_pipeline(
 
     # Part H: Validation Suite
     console.print("\n[bold blue]PART H — Validation Suite[/bold blue]")
-    validator = DSGNValidator(logger=logger)
+    validator = DSGNValidator(logger=logger, operational_bbox=loader.get_operational_bbox())
     val_results = validator.validate_pipeline(
         gn_gdf, ds_gdf, ds_poi_master_df, gn_master_df
     )

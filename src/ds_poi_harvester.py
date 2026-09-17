@@ -129,6 +129,8 @@ out center qt;
                 sub_gn = gn_gdf
 
             # Bounded Overpass query per DS division for tourist attractions
+            # Future evaluation: assess whether a DS-geometry-derived query radius or
+            # polygon-query strategy improves coverage over the current 15 km DS-centric harvesting radius.
             query_str = self.build_ds_overpass_query(ds_lat, ds_lon, 15000.0)
             cache_key = f"ds_poi_attractions_{ds_id}"
 

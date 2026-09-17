@@ -66,6 +66,11 @@ class ConfigLoader:
         api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
         return api_key
 
+    def get_operational_bbox(self) -> "OperationalBBox":
+        """Loads and validates the central operational bounding box definition."""
+        from src.spatial_bounds import load_operational_bbox
+        return load_operational_bbox(self.settings, config_path=self.config_dir / "settings.yaml")
+
     def load_town_sampling_frame(self, path: Path = None) -> List[TownSamplingRecord]:
         path = path or (self.input_dir / "town_sampling_frame.csv")
         if not path.exists():

@@ -1,17 +1,29 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import pandas as pd
 import geopandas as gpd
 import shapely.geometry as sg
+
+from src.spatial_bounds import OperationalBBox, validate_coordinates, load_operational_bbox
+from src.config_loader import ConfigLoader
 
 
 class DSGNValidator:
     """
     Part H: Pipeline Validation Suite.
-    Checks all 7 authoritative constraints for the DS/GN model pipeline.
+    Checks authoritative spatial and semantic constraints for the DS/GN model pipeline.
     """
 
-    def __init__(self, logger):
+    def __init__(self, logger, operational_bbox: Optional[OperationalBBox] = None):
         self.logger = logger
+        if operational_bbox is not None:
+            self.operational_bbox = operational_bbox
+        else:
+            try:
+                loader = ConfigLoader()
+                self.operational_bbox = loader.get_operational_bbox()
+            except Exception as e:
+                self.logger.warning(f"Could not load operational bbox from config: {e}")
+                self.operational_bbox = None
 
     def validate_pipeline(
         self,
@@ -22,7 +34,7 @@ class DSGNValidator:
         projected_crs: str = "EPSG:5234"
     ) -> List[Dict[str, Any]]:
         """
-        Executes validation checks H.1 through H.7.
+        Executes validation checks H.1 through H.8.
         """
         results: List[Dict[str, Any]] = []
 
@@ -116,6 +128,75 @@ class DSGNValidator:
             "Rule": "Overpass query DS-division-level batching enforced",
             "Passed": h7_passed,
             "Details": "All POIs and accessibility features harvested via DS-level batching."
+        })
+
+        # 8. All harvested coordinates lie within the operational bounding box
+        h8_passed = True
+        if self.operational_bbox is None:
+            h8_passed = False
+            h8_details = "Operational bounding box configuration could not be loaded."
+        else:
+            bbox = self.operational_bbox
+            self.logger.info(f"Checking coordinates against operational bounding box: {bbox}")
+
+            total_records_checked = 0
+            out_of_bounds_records: List[tuple] = []
+
+            # Check POIs
+            if not poi_master_df.empty:
+                for _, row in poi_master_df.iterrows():
+                    lat = row.get("POI_PointOnSurface_Lat")
+                    lon = row.get("POI_PointOnSurface_Lon")
+                    uid = row.get("OSM_UID", row.get("POI_Name", "Unknown_POI"))
+                    total_records_checked += 1
+                    valid, diag = validate_coordinates(lat, lon, bbox)
+                    if not valid:
+                        out_of_bounds_records.append((f"POI:{uid}", lat, lon, diag))
+
+            # Check GN point-on-surface
+            if not gn_gdf.empty and "GN_PointOnSurface_Lat" in gn_gdf.columns:
+                for _, row in gn_gdf.iterrows():
+                    lat = row.get("GN_PointOnSurface_Lat")
+                    lon = row.get("GN_PointOnSurface_Lon")
+                    gn_id = row.get("GN_Division_ID", "Unknown_GN")
+                    total_records_checked += 1
+                    valid, diag = validate_coordinates(lat, lon, bbox)
+                    if not valid:
+                        out_of_bounds_records.append((f"GN:{gn_id}", lat, lon, diag))
+
+            # Check DS point-on-surface
+            if not ds_gdf.empty and "DS_PointOnSurface_Lat" in ds_gdf.columns:
+                for _, row in ds_gdf.iterrows():
+                    lat = row.get("DS_PointOnSurface_Lat")
+                    lon = row.get("DS_PointOnSurface_Lon")
+                    ds_id = row.get("DS_Division_ID", "Unknown_DS")
+                    total_records_checked += 1
+                    valid, diag = validate_coordinates(lat, lon, bbox)
+                    if not valid:
+                        out_of_bounds_records.append((f"DS:{ds_id}", lat, lon, diag))
+
+            self.logger.info(
+                f"Operational bbox validation: {total_records_checked} total coordinates checked. "
+                f"{len(out_of_bounds_records)} out-of-bounds records."
+            )
+
+            if out_of_bounds_records:
+                h8_passed = False
+                bad_ids = [rec[0] for rec in out_of_bounds_records[:10]]
+                h8_details = (
+                    f"{len(out_of_bounds_records)} records outside operational bbox {bbox}. "
+                    f"Sample invalid IDs: {bad_ids}"
+                )
+                for rec_id, rlat, rlon, rdiag in out_of_bounds_records[:5]:
+                    self.logger.warning(f"Out-of-bounds record {rec_id} ({rlat}, {rlon}): {rdiag}")
+            else:
+                h8_details = f"All {total_records_checked} checked coordinates lie strictly within operational bounds {bbox}."
+
+        results.append({
+            "Rule_ID": "H.8",
+            "Rule": "Coordinates align with operational bounding box",
+            "Passed": h8_passed,
+            "Details": h8_details
         })
 
         for r in results:

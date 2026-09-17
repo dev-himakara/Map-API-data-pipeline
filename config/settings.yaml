@@ -47,9 +47,35 @@ category_priority:
   - Retail_Handicrafts
   - Activity_Tour
 
+spatial_validation:
+  coordinate_reference_system: "EPSG:4326"
+  stored_coordinate_order: "latitude, longitude"
+  geometry_coordinate_order: "longitude, latitude"
+  boundary_type: "operational_query_and_validation_bbox"
+  boundary_scope: "Sri Lanka pipeline collection envelope"
+  inclusive_bounds: true
+  source: "Existing DSS data-pipeline bounding-box configuration"
+  note: >
+    This is a practical operational bounding box used for coarse querying
+    and coordinate sanity validation. It may include surrounding sea and
+    must not be represented as an official, legal, terrestrial, DS, or GN
+    administrative boundary.
+
+sri_lanka_operational_bbox:
+  min_lat: 5.91
+  max_lat: 9.83
+  min_lon: 79.52
+  max_lon: 81.88
+
 spatial:
   # Metric Projected Coordinate Reference System for Sri Lanka
   projected_crs: "EPSG:5234"
+  # Deprecated compatibility alias: points to authoritative sri_lanka_operational_bbox above
+  bounding_box:
+    min_lat: 5.91
+    max_lat: 9.83
+    min_lon: 79.52
+    max_lon: 81.88
   competitor_radii_m:
     - 2000
     - 5000
