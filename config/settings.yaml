@@ -61,7 +61,7 @@ spatial_validation:
     must not be represented as an official, legal, terrestrial, DS, or GN
     administrative boundary.
 
-sri_lanka_operational_bbox:
+sri_lanka_operational_bbox: &operational_bbox
   min_lat: 5.91
   max_lat: 9.83
   min_lon: 79.52
@@ -70,12 +70,11 @@ sri_lanka_operational_bbox:
 spatial:
   # Metric Projected Coordinate Reference System for Sri Lanka
   projected_crs: "EPSG:5234"
-  # Deprecated compatibility alias: points to authoritative sri_lanka_operational_bbox above
-  bounding_box:
-    min_lat: 5.91
-    max_lat: 9.83
-    min_lon: 79.52
-    max_lon: 81.88
+  # DEPRECATION NOTICE:
+  # TODO: Remove the deprecated spatial.bounding_box fallback after confirming no
+  # remaining external or internal pipeline consumers rely on it.
+  # Uses a YAML alias (*operational_bbox) referencing the authoritative definition above.
+  bounding_box: *operational_bbox
   competitor_radii_m:
     - 2000
     - 5000

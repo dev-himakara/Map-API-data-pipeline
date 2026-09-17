@@ -152,3 +152,59 @@ def test_point_geometry_order():
     # In Shapely Point, pt.x is lon, pt.y is lat
     assert pt.x == lon
     assert pt.y == lat
+
+
+# 8. Authoritative key precedence over legacy fallback
+def test_authoritative_key_takes_precedence_over_legacy_fallback():
+    dual_cfg = {
+        "sri_lanka_operational_bbox": {
+            "min_lat": 5.91,
+            "max_lat": 9.83,
+            "min_lon": 79.52,
+            "max_lon": 81.88
+        },
+        "spatial": {
+            "bounding_box": {
+                "min_lat": 1.0,
+                "max_lat": 2.0,
+                "min_lon": 3.0,
+                "max_lon": 4.0
+            }
+        }
+    }
+    loaded = load_operational_bbox(dual_cfg)
+    # Must strictly match the authoritative key, not the legacy key
+    assert loaded.min_lat == 5.91
+    assert loaded.max_lat == 9.83
+    assert loaded.min_lon == 79.52
+    assert loaded.max_lon == 81.88
+
+
+# 9. Legacy key functions as fallback only when authoritative key is absent
+def test_legacy_key_fallback_when_authoritative_absent():
+    legacy_only_cfg = {
+        "spatial": {
+            "bounding_box": {
+                "min_lat": 6.0,
+                "max_lat": 9.0,
+                "min_lon": 80.0,
+                "max_lon": 81.0
+            }
+        }
+    }
+    loaded = load_operational_bbox(legacy_only_cfg)
+    assert loaded.min_lat == 6.0
+    assert loaded.max_lat == 9.0
+    assert loaded.min_lon == 80.0
+    assert loaded.max_lon == 81.0
+
+
+# 10. YAML alias resolution in settings.yaml ensures no duplicate numbers
+def test_settings_yaml_uses_genuine_alias_reference():
+    with open("config/settings.yaml", "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    # Both keys must resolve to the identical dictionary object in memory
+    assert "sri_lanka_operational_bbox" in data
+    assert "bounding_box" in data["spatial"]
+    assert data["sri_lanka_operational_bbox"] is data["spatial"]["bounding_box"]
+
