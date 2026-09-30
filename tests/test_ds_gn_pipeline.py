@@ -141,25 +141,25 @@ def test_gn_poi_distance_calculator(sample_polygons):
 def test_gn_master_pipeline_merger(sample_polygons):
     gn_gdf, _ = sample_polygons
     biz_summary = pd.DataFrame([
-        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "GN_Area_km2": 1.5, "Total_Business_Count": 3},
-        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "GN_Area_km2": 2.0, "Total_Business_Count": 1}
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "GN_Area_km2": 1.5, "Business_Count_Accommodation": 3, "Business_Density_Accommodation": 2.0},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "GN_Area_km2": 2.0, "Business_Count_Accommodation": 1, "Business_Density_Accommodation": 0.5}
     ])
     access_summary = pd.DataFrame([
-        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Bus_Stop_Count": 2, "Has_Railway_Station": 1},
-        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Bus_Stop_Count": 0, "Has_Railway_Station": 0}
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Distance_to_Nearest_Bus_Station_m": 120.0, "Distance_to_Nearest_Railway_Station_m": 500.0, "Distance_to_Nearest_Main_Road_m": 10.0},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Distance_to_Nearest_Bus_Station_m": 10.0, "Distance_to_Nearest_Railway_Station_m": None, "Distance_to_Nearest_Main_Road_m": 150.0}
     ])
     poi_summary = pd.DataFrame([
-        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 120.0},
-        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 850.0}
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 120.0, "Count_Coastal_Asset_within_2km": 1, "Count_Coastal_Asset_within_5km": 1},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Distance_to_Nearest_Coastal_Asset_m": 850.0, "Count_Coastal_Asset_within_2km": 0, "Count_Coastal_Asset_within_5km": 1}
     ])
 
     pipeline = GNMasterPipeline(logger=logger)
     master_df = pipeline.build_gn_master_dataset(gn_gdf, biz_summary, access_summary, poi_summary)
 
     assert len(master_df) == 2
-    assert "Total_Business_Count" in master_df.columns
-    assert "Bus_Stop_Count" in master_df.columns
-    assert "Distance_to_Nearest_Coastal_Asset_m" in master_df.columns
+    assert "business_count_Accommodation" in master_df.columns
+    assert "distance_to_bus_station_m" in master_df.columns
+    assert "distance_to_nearest_Coastal_Asset_m" in master_df.columns
 
 
 def test_ds_gn_validator(sample_polygons):
@@ -176,11 +176,11 @@ def test_ds_gn_validator(sample_polygons):
 
     gn_master_df = pd.DataFrame([
         {
-            "GN_Division_ID": "GN001",
-            "DS_Division_ID": "DS01",
-            "GN_Area_km2": 10.5,
-            "Total_Business_Count": 5,
-            "Business_Density_Accommodation": 0.5
+            "gn_id": "GN001",
+            "ds_id": "DS01",
+            "gn_area_km2": 10.5,
+            "business_count_Accommodation": 5,
+            "business_density_Accommodation": 0.5
         }
     ])
 

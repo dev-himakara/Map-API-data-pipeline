@@ -43,6 +43,11 @@ def run_ds_gn_pipeline(
         "--ds-id",
         help="Filter pipeline execution to a single DS_Division_ID (e.g. LK3239 for Weligama)."
     ),
+    destination_type: str = typer.Option(
+        None,
+        "--destination-type",
+        help="Specify the destination type (e.g., Coastal, Cultural) for the target DS division."
+    ),
     resume: bool = typer.Option(
         True,
         "--resume/--no-resume",
@@ -72,6 +77,8 @@ def run_ds_gn_pipeline(
     console.print(f"[green][OK] Loaded {len(gn_gdf)} GN divisions and {len(ds_gdf)} DS divisions.[/green]")
     console.print("- GN Point-on-Surface and DS Point-on-Surface calculated via representative_point().")
 
+    ds_dest_map = {}
+
     if ds_id:
         ds_id_clean = ds_id.strip().upper()
         ds_gdf = ds_gdf[ds_gdf["DS_Division_ID"] == ds_id_clean]
@@ -83,12 +90,18 @@ def run_ds_gn_pipeline(
             f"Filtered execution to CLI parameter DS_Division_ID: "
             f"[bold yellow]{ds_id_clean}[/bold yellow] ({len(gn_gdf)} GN divisions)"
         )
+        if destination_type:
+            ds_dest_map[ds_id_clean] = destination_type
     else:
         sel_frame = load_ds_selection_frame()
         if not sel_frame.empty and "DS_Division_ID" in sel_frame.columns:
             target_ids = set(sel_frame["DS_Division_ID"].unique())
             ds_gdf = ds_gdf[ds_gdf["DS_Division_ID"].isin(target_ids)]
             gn_gdf = gn_gdf[gn_gdf["DS_Division_ID"].isin(target_ids)]
+            
+            if "Destination_Type" in sel_frame.columns:
+                ds_dest_map = dict(zip(sel_frame["DS_Division_ID"], sel_frame["Destination_Type"]))
+
             console.print(
                 f"Filtered execution to [bold yellow]{len(target_ids)} target DS divisions[/bold yellow] "
                 f"from input/ds_division_selection.csv ({len(gn_gdf)} GN divisions)"
@@ -153,7 +166,7 @@ def run_ds_gn_pipeline(
     console.print("\n[bold blue]PART G — Final Merged GN-Level Dataset[/bold blue]")
     master_pipeline = GNMasterPipeline(logger=logger)
     gn_master_df = master_pipeline.build_gn_master_dataset(
-        gn_gdf, biz_summary_df, access_summary_df, poi_dist_summary_df
+        gn_gdf, biz_summary_df, access_summary_df, poi_dist_summary_df, ds_dest_map=ds_dest_map
     )
     console.print(
         f"[bold green][OK] Produced final merged dataset: output/gn_division_master_dataset.csv "
@@ -242,6 +255,7 @@ def show_selection():
     table.add_column("DS Division ID", style="bold yellow")
     table.add_column("DS Division Name", style="white")
     table.add_column("Selected", style="bold green")
+    table.add_column("Destination Type", style="bold magenta")
     table.add_column("Notes", style="dim")
 
     for _, row in sel_df.iterrows():
@@ -250,6 +264,7 @@ def show_selection():
             str(row.get("DS_Division_ID", "")),
             str(row.get("DS_Division_Name", "")),
             str(row.get("Selected", "")),
+            str(row.get("Destination_Type", "")),
             str(row.get("Notes", ""))
         )
     console.print(table)

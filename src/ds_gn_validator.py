@@ -81,8 +81,8 @@ class DSGNValidator:
         h4_passed = True
         h4_details = "All Business_Density values non-negative and finite (GN_Area_km2 > 0)."
         if not gn_master_df.empty:
-            invalid_area = gn_master_df[gn_master_df["GN_Area_km2"] <= 0]
-            density_cols = [c for c in gn_master_df.columns if "Business_Density" in c]
+            invalid_area = gn_master_df[gn_master_df["gn_area_km2"] <= 0]
+            density_cols = [c for c in gn_master_df.columns if "business_density" in c]
             neg_densities = gn_master_df[(gn_master_df[density_cols] < 0).any(axis=1)] if density_cols else pd.DataFrame()
 
             if not invalid_area.empty or not neg_densities.empty:
