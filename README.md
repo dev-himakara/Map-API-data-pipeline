@@ -36,19 +36,21 @@ If you are new to Geographic Information Systems (GIS) or data pipelines, here a
 
 ## 🎯 Target DS Division Selection (`input/ds_division_selection.csv`)
 
-You can manually specify which DS divisions to process by editing [`input/ds_division_selection.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/ds_division_selection.csv). Set `Selected` to `Yes` for target divisions.
+You can manually specify which DS divisions to process by editing [`input/ds_division_selection.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/ds_division_selection.csv). 
+- Set `Selected` to `Yes` for target divisions.
+- Set `Destination_Type` to classify the tourism character of the DS division (e.g., `Coastal`, `Surfing`, `Heritage`, `Adventure`, `Nature`). This label is automatically propagated to all GN divisions under that DS division in the final master dataset.
 
 ### Standard Reference Table of Key Tourism DS Divisions:
 
-| District Name | DS Division ID | Official DS Division Name | Tourism Hub Highlights |
-|---|---|---|---|
-| **Matara** | `LK3239` | **Weligama** | Mirissa Beach, Weligama Beach, surfing spots, coastal railway line |
-| **Galle** | `LK3136` | **Hikkaduwa** | Coral reef, diving centers, beach tourism strip |
-| **Galle** | `LK3154` | **Habaraduwa** | Unawatuna Beach, Koggala Lake & coastal resort hub |
-| **Matara** | `LK3242` | **Matara Four Gravets** | Urban commercial center, Fort & coastal hub |
-| **Hambantota** | `LK3333` | **Tangalle** | Southern beaches, lagoon assets, coastal tourism |
-| **Badulla** | `LK8136` | **Ella** | Nine Arches Bridge, Ella Rock, mountain adventure hub |
-| **Nuwara Eliya** | `LK2312` | **Nuwara Eliya** | Lake Gregory, tea plantations, hill country resort hub |
+| District Name | DS Division ID | Official DS Division Name | Selected | Destination Type | Tourism Hub Highlights |
+|---|---|---|---|---|---|
+| **Matara** | `LK3239` | **Weligama** | Yes | Surfing | Mirissa Beach, Weligama Beach, surfing spots, coastal railway line |
+| **Galle** | `LK3136` | **Hikkaduwa** | No | Coastal | Coral reef, diving centers, beach tourism strip |
+| **Galle** | `LK3154` | **Habaraduwa** | No | Coastal | Unawatuna Beach, Koggala Lake & coastal resort hub |
+| **Matara** | `LK3242` | **Matara Four Gravets** | No | Heritage | Urban commercial center, Fort & coastal hub |
+| **Hambantota** | `LK3333` | **Tangalle** | No | Coastal | Southern beaches, lagoon assets, coastal tourism |
+| **Badulla** | `LK8136` | **Ella** | No | Adventure | Nine Arches Bridge, Ella Rock, mountain adventure hub |
+| **Nuwara Eliya** | `LK2312` | **Nuwara Eliya** | No | Nature | Lake Gregory, tea plantations, hill country resort hub |
 
 > ⚠️ **Important Note on DS Division IDs**: Always use the official Admin 3 ID from `lka_admin3.geojson` (e.g. `LK3239` for Weligama, not `LK3203` which is Pitabaddara).
 
@@ -100,13 +102,13 @@ python -m pytest tests/test_ds_gn_pipeline.py -v
 ### Step 5: Execute the Data Pipeline (`run-ds-gn-pipeline`)
 
 #### Option A: Target a Specific DS Division (Recommended for focused harvesting)
-Runs Parts A through H for a specific DS division (e.g., Weligama `LK3239`):
+Runs Parts A through H for a specific DS division (e.g., Weligama `LK3239`), with an optional `--destination-type` override:
 ```bash
-python -m src.main run-ds-gn-pipeline --ds-id LK3239
+python -m src.main run-ds-gn-pipeline --ds-id LK3239 --destination-type Surfing
 ```
 
 #### Option B: Process All Selected DS Divisions from `ds_division_selection.csv`
-Harvests data for all DS divisions marked `Selected = Yes`:
+Harvests data for all DS divisions marked `Selected = Yes` (using `Destination_Type` values defined in the CSV):
 ```bash
 python -m src.main run-ds-gn-pipeline
 ```
@@ -140,6 +142,7 @@ python -m src.main sync-db
 | Flag | Default | Description |
 |---|---|---|
 | `--ds-id <ID>` | `None` | Restricts pipeline execution to a single DS division ID (e.g. `LK3239`). |
+| `--destination-type <TYPE>` | `None` | Specifies destination type (e.g. `Coastal`, `Surfing`) for the target DS division. |
 | `--resume` / `--no-resume` | `--resume` | Controls whether to read from local API response cache. |
 | `--dry-run` | `False` | Validates boundaries and previews scope without making network calls. |
 | `--db-export` | `False` | Automatically uploads generated outputs to Supabase / PostGIS upon completion. |
@@ -186,6 +189,12 @@ flowchart TD
 
 7. **Part G — Merged Master Dataset (`src/gn_master_pipeline.py`)**:
    - Combines business summaries, accessibility metrics, and POI distance summaries into [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv).
+   - Strictly conforms to the **Spatial Suitability Decision Support System Schema v1.0.0**:
+     - Standardized lowercase `snake_case` column naming.
+     - Automatically attaches mapped `destination_type` per DS division (from CLI `--destination-type` or `input/ds_division_selection.csv`).
+     - Includes administrative coordinates, infrastructure distance metrics, industrial presence flag, and typed business counts/densities across 5 SME categories.
+     - Provides nearest geodesic distance and 2km / 5km counts across 5 asset groups (including `Transport_Access`).
+     - Applies strict pandas dtypes (`string`, `float64`, `Int64`, `bool`, `datetime64[ns]`).
 
 8. **Part H — Validation Suite (`src/ds_gn_validator.py`)**:
    - Executes 8 automated validation checks (H.1 – H.8) to verify polygon containment, non-negative densities, CRS projections, taxonomy filtering, and coordinate alignment with the operational bounding box (`[5.91, 9.83] N`, `[79.52, 81.88] E`).
@@ -203,7 +212,7 @@ All generated datasets are stored in the `output/` directory:
 | [`output/gn_accessibility_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_accessibility_summary.csv) | Deduplicated bus stop density, main road crossing flag (`1`/`0`), distance to main roads, railway station availability (`1`/`0`), railway station distance, and taxi stand distance. | Transport accessibility & infrastructure research |
 | [`output/ds_poi_attraction_master.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/ds_poi_attraction_master.csv) | Master tourist attraction POI dataset classified into Coastal, Nature, Cultural, and Activity groups with Point-on-Surface & area metrics. | Attraction inventory & spatial clustering |
 | [`output/gn_poi_distance_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_poi_distance_summary.csv) | Geodesic distances from GN centers to nearest POI groups and 2km / 5km count radiuses. | Demand-side proximity & accessibility features |
-| [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv) | **Unified Master Dataset**: Merged dataset containing all business, accessibility, and attraction features per GN division. | **Primary Dataset for Machine Learning & DSS** |
+| [`output/gn_division_master_dataset.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_division_master_dataset.csv) | **Unified Master Dataset (DSS Schema v1.0.0 Compliant)**: Final merged dataset strictly adhering to Decision Support System standards, containing administrative identifiers (`pipeline_run_id`, `ds_id`, `gn_id`, `gn_name`), `destination_type`, `gn_area_km2`, accessibility distances, `industrial_presence_flag`, 5 category SME counts & densities, and nearest distances & radius counts across all 5 POI groups (`Coastal_Asset`, `Nature_Asset`, `Cultural_Attraction`, `Tourism_Activity`, `Transport_Access`). | **Spatial Suitability Decision Support System (DSS)** & Machine Learning |
 
 ---
 
