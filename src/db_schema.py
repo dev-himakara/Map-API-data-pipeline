@@ -255,10 +255,11 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
             f"CREATE INDEX IF NOT EXISTS idx_ds_poi_attractions_tags ON {q('ds_poi_attractions')} USING GIN (raw_osm_tags);"
         )
 
-    # Compatibility views joining normalized tables
+    # Compatibility views joining normalized tables (drop & recreate to allow schema evolution)
+    stmts.append(f"DROP VIEW IF EXISTS {q('v_sme_business_records')};")
     stmts.append(
         f"""
-        CREATE VIEW IF NOT EXISTS {q('v_sme_business_records')} AS
+        CREATE VIEW {q('v_sme_business_records')} AS
         SELECT
             b.business_id,
             b.business_name,
@@ -279,9 +280,10 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         JOIN {q('sme_business_categories')} c ON b.business_id = c.business_id;
         """
     )
+    stmts.append(f"DROP VIEW IF EXISTS {q('v_ds_poi_attractions')};")
     stmts.append(
         f"""
-        CREATE VIEW IF NOT EXISTS {q('v_ds_poi_attractions')} AS
+        CREATE VIEW {q('v_ds_poi_attractions')} AS
         SELECT
             p.*,
             l.attribution_text
@@ -289,10 +291,6 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         LEFT JOIN {q('data_licenses')} l ON p.license_code = l.license_code;
         """
     )
-    if is_postgres:
-        # PostgreSQL uses CREATE OR REPLACE VIEW instead of CREATE VIEW IF NOT EXISTS
-        stmts[-2] = stmts[-2].replace("CREATE VIEW IF NOT EXISTS", "CREATE OR REPLACE VIEW")
-        stmts[-1] = stmts[-1].replace("CREATE VIEW IF NOT EXISTS", "CREATE OR REPLACE VIEW")
 
     return stmts
 
