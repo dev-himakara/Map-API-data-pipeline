@@ -225,6 +225,23 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         """,
     ]
 
+    if not is_postgres:
+        # Mirror contract table in SQLite test DBs (PostgreSQL manages it via supabase_batch_contract.sql)
+        stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS {q('dss_published_batches')} (
+                ds_id TEXT PRIMARY KEY REFERENCES {q('admin_ds_divisions')}(ds_id),
+                pipeline_run_id TEXT NOT NULL REFERENCES {q('pipeline_runs')}(pipeline_run_id),
+                published_at TEXT NOT NULL,
+                gn_rows BIGINT NOT NULL CHECK (gn_rows > 0),
+                business_rows BIGINT NOT NULL CHECK (business_rows >= 0),
+                category_rows BIGINT NOT NULL CHECK (category_rows >= 0),
+                poi_rows BIGINT NOT NULL CHECK (poi_rows >= 0),
+                intersection_rows BIGINT NOT NULL CHECK (intersection_rows >= 0)
+            );
+            """
+        )
+
     # B-tree indexes for DS/GN filtering, joins, and upsert deletes
     btree_indexes = [
         ("idx_admin_gn_boundaries_ds_id", "admin_gn_boundaries", "ds_id"),
@@ -380,6 +397,62 @@ def ensure_normalized_schema(engine: Any, logger: Optional[Any] = None) -> None:
             conn.execute(text(stmt))
 
     _log(logger, "Verified normalized database schema, keys, and indexes.")
+
+
+def verify_dss_batch_contract(engine: Any, logger: Optional[Any] = None) -> None:
+    """
+    Verifies that public.dss_published_batches and public.publish_dss_batch(text, text)
+    exist and that the current database role has the required privileges.
+    """
+    if engine.dialect.name != "postgresql":
+        return
+
+    with engine.connect() as conn:
+        tbl = conn.execute(text("SELECT to_regclass('public.dss_published_batches')")).scalar()
+        if not tbl:
+            raise RuntimeError(
+                "Missing required contract table 'public.dss_published_batches'. "
+                "Apply supabase_batch_contract.sql before publishing."
+            )
+
+        fn_row = conn.execute(
+            text(
+                "SELECT p.prosecdef FROM pg_proc p "
+                "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'public' AND p.proname = 'publish_dss_batch' "
+                "AND pg_get_function_identity_arguments(p.oid) = 'target_ds text, target_run text'"
+            )
+        ).fetchone()
+        if not fn_row:
+            raise RuntimeError(
+                "Missing required contract function 'public.publish_dss_batch(text, text)'. "
+                "Apply supabase_batch_contract.sql before publishing."
+            )
+
+        has_exec = conn.execute(
+            text("SELECT has_function_privilege(current_user, 'public.publish_dss_batch(text, text)', 'EXECUTE')")
+        ).scalar()
+        if not has_exec:
+            raise RuntimeError(
+                "Current database role lacks EXECUTE privilege on 'public.publish_dss_batch(text, text)'."
+            )
+
+        # Since publish_dss_batch is SECURITY INVOKER unless altered, verify table privileges too
+        if not fn_row[0]:
+            privs = conn.execute(
+                text(
+                    "SELECT has_table_privilege(current_user, 'public.dss_published_batches', 'SELECT'), "
+                    "has_table_privilege(current_user, 'public.dss_published_batches', 'INSERT'), "
+                    "has_table_privilege(current_user, 'public.dss_published_batches', 'UPDATE')"
+                )
+            ).fetchone()
+            if not privs or not all(privs):
+                raise RuntimeError(
+                    "Current database role lacks SELECT/INSERT/UPDATE privileges on 'public.dss_published_batches' "
+                    "required by SECURITY INVOKER publish_dss_batch."
+                )
+
+    _log(logger, "Verified DSS batch contract objects (dss_published_batches, publish_dss_batch) and privileges.")
 
 
 def _clean_str(val: Any) -> Optional[str]:

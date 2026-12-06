@@ -443,3 +443,82 @@ def test_detect_output_ds_ids(tmp_path):
     (out / "ds_poi_attraction_master.csv").write_text("")
 
     assert _detect_output_ds_ids(out) == {"LK3239", "LK3240"}
+
+
+def test_dss_batch_publication_marker_and_rollback(tmp_path, monkeypatch):
+    db_file = tmp_path / "publish_contract.db"
+    exporter = SupabasePostGISExporter(db_url=f"sqlite:///{db_file}")
+
+    # Publish valid batch RUN-1 for LK3239 (2 GNs, 1 business with 2 categories, 1 POI with 2 intersections)
+    out1 = tmp_path / "out_v1"
+    out1.mkdir()
+    gn1, ds1 = _make_sample_boundaries("LK3239", ["LK3239005", "LK3239010"])
+    pd.DataFrame([
+        {"pipeline_run_id": "RUN-1", "ds_id": "LK3239", "gn_id": "LK3239005", "gn_name": "GN5"},
+        {"pipeline_run_id": "RUN-1", "ds_id": "LK3239", "gn_id": "LK3239010", "gn_name": "GN10"},
+    ]).to_csv(out1 / "gn_division_master_dataset.csv", index=False)
+    pd.DataFrame([
+        {"Business_ID": "B1", "Business_Name": "Hotel A", "Business_Category": "Accommodation", "GPS_Latitude": 6.004, "GPS_Longitude": 80.004, "GN_Division_ID": "LK3239005", "DS_Division_ID": "LK3239"},
+        {"Business_ID": "B1", "Business_Name": "Hotel A", "Business_Category": "Food_Beverage", "GPS_Latitude": 6.004, "GPS_Longitude": 80.004, "GN_Division_ID": "LK3239005", "DS_Division_ID": "LK3239"},
+    ]).to_csv(out1 / "business_records_gn.csv", index=False)
+    pd.DataFrame([
+        {
+            "OSM_Element_Type": "node", "OSM_Element_ID": 10, "OSM_UID": "node_10",
+            "POI_Name": "Beach", "POI_Group": "Coastal_Asset", "POI_Subtype": "Beach",
+            "POI_PointOnSurface_Lat": 6.005, "POI_PointOnSurface_Lon": 80.005,
+            "Geometry_Type": "node", "Primary_GN_Division_ID": "LK3239005",
+            "Intersecting_GN_Divisions_JSON": json.dumps(["LK3239005", "LK3239010"]),
+            "DS_Division_ID": "LK3239", "Raw_OSM_Tags_JSON": "{}", "OSM_Data_License": "ODbL 1.0",
+            "Attribution_Text": "OSM",
+        }
+    ]).to_csv(out1 / "ds_poi_attraction_master.csv", index=False)
+
+    res1 = exporter.sync_from_output_dir(output_dir=out1, gn_gdf=gn1, ds_gdf=ds1)
+    assert res1["dss_published_batches"] is True
+
+    batches = pd.read_sql_table("dss_published_batches", exporter.engine)
+    assert len(batches) == 1
+    row = batches.iloc[0]
+    assert row["ds_id"] == "LK3239"
+    assert row["pipeline_run_id"] == "RUN-1"
+    assert row["gn_rows"] == 2
+    assert row["business_rows"] == 1
+    assert row["category_rows"] == 2
+    assert row["poi_rows"] == 1
+    assert row["intersection_rows"] == 2
+
+    # Case A: Incomplete GN coverage (missing LK3239010) must roll back and keep RUN-1
+    out_bad_gn = tmp_path / "out_bad_gn"
+    out_bad_gn.mkdir()
+    pd.DataFrame([
+        {"pipeline_run_id": "RUN-BAD-GN", "ds_id": "LK3239", "gn_id": "LK3239005", "gn_name": "GN5"},
+    ]).to_csv(out_bad_gn / "gn_division_master_dataset.csv", index=False)
+    with pytest.raises(ValueError, match="missing 1 expected GN"):
+        exporter.sync_from_output_dir(output_dir=out_bad_gn, gn_gdf=gn1, ds_gdf=ds1)
+
+    # Case B: Failure during publish_dss_batch after writes must roll back RUN-2 writes and keep RUN-1
+    out2 = tmp_path / "out_v2"
+    out2.mkdir()
+    pd.DataFrame([
+        {"pipeline_run_id": "RUN-2", "ds_id": "LK3239", "gn_id": "LK3239005", "gn_name": "GN5_NEW"},
+        {"pipeline_run_id": "RUN-2", "ds_id": "LK3239", "gn_id": "LK3239010", "gn_name": "GN10_NEW"},
+    ]).to_csv(out2 / "gn_division_master_dataset.csv", index=False)
+    pd.DataFrame([
+        {"Business_ID": "B2", "Business_Name": "Hotel B", "Business_Category": "Accommodation", "GPS_Latitude": 6.004, "GPS_Longitude": 80.004, "GN_Division_ID": "LK3239005", "DS_Division_ID": "LK3239"},
+    ]).to_csv(out2 / "business_records_gn.csv", index=False)
+
+    def _fail_publish(conn, ds_id, pipeline_run_id):
+        raise RuntimeError("Simulated publish_dss_batch failure")
+
+    monkeypatch.setattr(exporter, "_publish_dss_batch_in_tx", _fail_publish)
+    with pytest.raises(RuntimeError, match="Simulated publish_dss_batch failure"):
+        exporter.sync_from_output_dir(output_dir=out2, gn_gdf=gn1, ds_gdf=ds1)
+
+    # Verify RUN-1 batch marker AND RUN-1 rows were completely preserved
+    batches_after = pd.read_sql_table("dss_published_batches", exporter.engine)
+    assert batches_after.iloc[0]["pipeline_run_id"] == "RUN-1"
+    master_after = pd.read_sql_table("gn_division_master", exporter.engine)
+    assert set(master_after["pipeline_run_id"]) == {"RUN-1"}
+    biz_after = pd.read_sql_table("sme_businesses", exporter.engine)
+    assert list(biz_after["business_id"]) == ["B1"]
+    assert list(biz_after["pipeline_run_id"]) == ["RUN-1"]
