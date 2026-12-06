@@ -104,8 +104,6 @@ class GNMasterPipeline:
             merged["destination_type"] = "Unknown"
             
         merged["industrial_presence_flag"] = False
-        merged["ds_population_density"] = None
-        merged["ds_poverty_headcount_index"] = None
         merged["source_name"] = "Tourism SME Pipeline"
         merged["data_collection_date"] = pd.to_datetime(datetime.now().isoformat())
         merged["data_quality_flag"] = merged.apply(evaluate_quality, axis=1)
@@ -121,7 +119,7 @@ class GNMasterPipeline:
             "pipeline_run_id", "ds_id", "gn_id", "gn_name", "destination_type",
             "gn_area_km2", "gn_point_on_surface_lat", "gn_point_on_surface_lon",
             "distance_to_bus_station_m", "distance_to_main_road_m", "distance_to_railway_station_m",
-            "industrial_presence_flag", "ds_population_density", "ds_poverty_headcount_index",
+            "industrial_presence_flag",
             "source_name", "data_collection_date", "data_quality_flag"
         ]
 
@@ -154,8 +152,6 @@ class GNMasterPipeline:
         merged["distance_to_bus_station_m"] = merged["distance_to_bus_station_m"].astype("float64")
         merged["distance_to_main_road_m"] = merged["distance_to_main_road_m"].astype("float64")
         merged["distance_to_railway_station_m"] = merged["distance_to_railway_station_m"].astype("float64")
-        merged["ds_population_density"] = merged["ds_population_density"].astype("float64")
-        merged["ds_poverty_headcount_index"] = merged["ds_poverty_headcount_index"].astype("float64")
 
         output_dir = Path("output")
         output_dir.mkdir(parents=True, exist_ok=True)

@@ -62,6 +62,11 @@ def run_ds_gn_pipeline(
         False,
         "--db-export",
         help="Export live pipeline outputs to Supabase / PostgreSQL + PostGIS database."
+    ),
+    reset_schema: bool = typer.Option(
+        False,
+        "--reset-schema",
+        help="Drop and recreate normalized database tables before exporting."
     )
 ):
     """
@@ -198,7 +203,9 @@ def run_ds_gn_pipeline(
         console.print("\n[bold blue]PART I — Cloud PostGIS Database Export (Supabase)[/bold blue]")
         try:
             db_exporter = SupabasePostGISExporter(logger=logger)
-            results = db_exporter.sync_from_output_dir(gn_gdf=gn_gdf)
+            results = db_exporter.sync_from_output_dir(
+                gn_gdf=gn_gdf, ds_gdf=ds_gdf, reset_schema=reset_schema
+            )
             for tbl, ok in results.items():
                 status_str = "[bold green]SYNCED[/bold green]" if ok else "[bold red]FAILED[/bold red]"
                 console.print(f" - Table [yellow]{tbl}[/yellow]: {status_str}")
@@ -209,16 +216,24 @@ def run_ds_gn_pipeline(
 
 
 @app.command()
-def sync_db():
+def sync_db(
+    reset_schema: bool = typer.Option(
+        False,
+        "--reset-schema",
+        help="Drop and recreate normalized database tables (useful when migrating from legacy flat tables)."
+    )
+):
     """
     Manually syncs generated pipeline output datasets and boundaries to Supabase PostgreSQL + PostGIS.
     """
     console.print("\n[bold cyan]=== SYNCING OUTPUTS TO SUPABASE POSTGIS DATABASE ===[/bold cyan]")
     loader = ConfigLoader()
-    gn_gdf, _, _ = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
+    gn_gdf, ds_gdf, _ = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
     try:
         db_exporter = SupabasePostGISExporter(logger=logger)
-        results = db_exporter.sync_from_output_dir(gn_gdf=gn_gdf)
+        results = db_exporter.sync_from_output_dir(
+            gn_gdf=gn_gdf, ds_gdf=ds_gdf, reset_schema=reset_schema
+        )
         for tbl, ok in results.items():
             status_str = "[bold green]SYNCED[/bold green]" if ok else "[bold red]FAILED[/bold red]"
             console.print(f" - Table [yellow]{tbl}[/yellow]: {status_str}")

@@ -160,6 +160,8 @@ def test_gn_master_pipeline_merger(sample_polygons):
     assert "business_count_Accommodation" in master_df.columns
     assert "distance_to_bus_station_m" in master_df.columns
     assert "distance_to_nearest_Coastal_Asset_m" in master_df.columns
+    assert "ds_population_density" not in master_df.columns
+    assert "ds_poverty_headcount_index" not in master_df.columns
 
 
 def test_ds_gn_validator(sample_polygons):
