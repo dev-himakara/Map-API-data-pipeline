@@ -389,3 +389,49 @@ def test_sync_skips_empty_zero_byte_csv(tmp_path):
     assert res["gn_division_master"] is True
     assert "sme_businesses" not in res
     assert "ds_poi_attractions" not in res
+
+
+def test_multi_row_batch_upsert_across_chunks(tmp_path):
+    db_file = tmp_path / "batch_upsert.db"
+    exporter = SupabasePostGISExporter(db_url=f"sqlite:///{db_file}")
+
+    out = tmp_path / "out_batch"
+    out.mkdir()
+    # 150 businesses forces multiple multi-row INSERT chunks on SQLite (900 // 12 = 75 rows/chunk)
+    biz_rows = [
+        {
+            "Business_ID": f"BIZ_{i}",
+            "Business_Name": f"Place {i}",
+            "Business_Category": "Accommodation",
+            "GPS_Latitude": 6.0 + i * 0.0001,
+            "GPS_Longitude": 80.0 + i * 0.0001,
+            "GN_Division_ID": "LK3239005",
+            "DS_Division_ID": "LK3239",
+            "Assignment_Method": "Within",
+            "Google_Rating": 4.2,
+            "Review_Count": i,
+            "Business_Status": "OPERATIONAL",
+            "Data_Collection_At": "2026-12-06T12:00:00",
+            "Data_Source": "Google Places API",
+        }
+        for i in range(150)
+    ]
+    pd.DataFrame(biz_rows).to_csv(out / "business_records_gn.csv", index=False)
+
+    res = exporter.sync_from_output_dir(output_dir=out)
+    assert res["sme_businesses"] is True
+    biz_tbl = pd.read_sql_table("sme_businesses", exporter.engine)
+    assert len(biz_tbl) == 150
+
+
+def test_detect_output_ds_ids(tmp_path):
+    from src.main import _detect_output_ds_ids
+
+    out = tmp_path / "out_detect"
+    out.mkdir()
+    pd.DataFrame({"ds_id": ["lk3239", "LK3240"]}).to_csv(
+        out / "gn_division_master_dataset.csv", index=False
+    )
+    (out / "ds_poi_attraction_master.csv").write_text("")
+
+    assert _detect_output_ds_ids(out) == {"LK3239", "LK3240"}

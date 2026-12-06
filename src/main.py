@@ -219,8 +219,37 @@ def run_ds_gn_pipeline(
     console.print("\n[bold green]=== DS DIVISION / GN DIVISION PIPELINE COMPLETED SUCCESSFULLY ===[/bold green]")
 
 
+def _detect_output_ds_ids(output_dir: Path = Path("output")) -> set:
+    """Collects unique DS division IDs present in generated output CSVs."""
+    ds_ids = set()
+    for fname, col in (
+        ("gn_division_master_dataset.csv", "ds_id"),
+        ("business_records_gn.csv", "DS_Division_ID"),
+        ("ds_poi_attraction_master.csv", "DS_Division_ID"),
+    ):
+        fpath = output_dir / fname
+        if not fpath.exists() or fpath.stat().st_size == 0:
+            continue
+        try:
+            df = pd.read_csv(fpath, usecols=[col])
+            ds_ids.update(df[col].dropna().astype(str).str.strip().str.upper().unique())
+        except Exception:
+            continue
+    return {d for d in ds_ids if d}
+
+
 @app.command()
 def sync_db(
+    ds_id: str = typer.Option(
+        None,
+        "--ds-id",
+        help="Optional DS_Division_ID to filter boundary sync (auto-detected from output/ CSVs by default)."
+    ),
+    all_boundaries: bool = typer.Option(
+        False,
+        "--all-boundaries",
+        help="Sync all 14,043 GN and 339 DS boundaries instead of only DS divisions present in output/."
+    ),
     reset_schema: bool = typer.Option(
         False,
         "--reset-schema",
@@ -233,6 +262,17 @@ def sync_db(
     console.print("\n[bold cyan]=== SYNCING OUTPUTS TO SUPABASE POSTGIS DATABASE ===[/bold cyan]")
     loader = ConfigLoader()
     gn_gdf, ds_gdf, _ = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
+
+    if not all_boundaries:
+        target_ds_ids = {ds_id.strip().upper()} if ds_id else _detect_output_ds_ids()
+        if target_ds_ids:
+            gn_gdf = gn_gdf[gn_gdf["DS_Division_ID"].isin(target_ds_ids)]
+            ds_gdf = ds_gdf[ds_gdf["DS_Division_ID"].isin(target_ds_ids)]
+            console.print(
+                f"Filtered boundary sync to [bold yellow]{len(target_ds_ids)} DS division(s)[/bold yellow] "
+                f"({len(gn_gdf)} GN boundaries). Use --all-boundaries to sync all country boundaries."
+            )
+
     try:
         db_exporter = SupabasePostGISExporter(logger=logger)
         results = db_exporter.sync_from_output_dir(

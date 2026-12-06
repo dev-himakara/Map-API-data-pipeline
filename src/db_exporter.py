@@ -7,6 +7,7 @@ for the Tourism SME & Spatial Data Pipeline.
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 import pandas as pd
@@ -297,10 +298,6 @@ class SupabasePostGISExporter:
             else preparer.quote_identifier(table_name)
         )
         col_list = ", ".join(preparer.quote_identifier(c) for c in insert_cols)
-        val_list = ", ".join(
-            (value_exprs[c] if value_exprs and c in value_exprs else f":{c}")
-            for c in insert_cols
-        )
         conflict_list = ", ".join(preparer.quote_identifier(c) for c in conflict_cols)
 
         if update_exprs:
@@ -312,13 +309,34 @@ class SupabasePostGISExporter:
         else:
             conflict_action = "DO NOTHING"
 
-        stmt = text(
-            f"INSERT INTO {qualified} ({col_list}) VALUES ({val_list}) "
-            f"ON CONFLICT ({conflict_list}) {conflict_action}"
-        )
-        chunk_size = 500
+        param_re = re.compile(r":([a-zA-Z_][a-zA-Z0-9_]*)")
+        # Keep bind parameters well below SQLite (999/32766) and PostgreSQL (65535) limits
+        cols_per_row = max(1, len(insert_cols))
+        chunk_size = 250 if self._is_postgres() else max(1, min(200, 900 // cols_per_row))
+
         for i in range(0, len(records), chunk_size):
-            conn.execute(stmt, records[i : i + chunk_size])
+            chunk = records[i : i + chunk_size]
+            row_placeholders: List[str] = []
+            params: Dict[str, Any] = {}
+            for row_idx, rec in enumerate(chunk):
+                ph_cols: List[str] = []
+                for col in insert_cols:
+                    if value_exprs and col in value_exprs:
+                        expr = value_exprs[col]
+                        for ref in param_re.findall(expr):
+                            params[f"{ref}_{row_idx}"] = rec.get(ref)
+                        ph_cols.append(param_re.sub(lambda m: f":{m.group(1)}_{row_idx}", expr))
+                    else:
+                        pname = f"{col}_{row_idx}"
+                        params[pname] = rec.get(col)
+                        ph_cols.append(f":{pname}")
+                row_placeholders.append(f"({', '.join(ph_cols)})")
+
+            stmt = text(
+                f"INSERT INTO {qualified} ({col_list}) VALUES {', '.join(row_placeholders)} "
+                f"ON CONFLICT ({conflict_list}) {conflict_action}"
+            )
+            conn.execute(stmt, params)
 
     def _sync_admin_ds(self, conn: Any, ds_df: pd.DataFrame) -> bool:
         if ds_df.empty:
@@ -428,6 +446,8 @@ class SupabasePostGISExporter:
             if_exists="append",
             index=False,
             schema=schema_name,
+            method="multi",
+            chunksize=250 if self._is_postgres() else 20,
         )
         return True
 
