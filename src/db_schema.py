@@ -116,7 +116,8 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         CREATE TABLE IF NOT EXISTS {q('pipeline_runs')} (
             pipeline_run_id TEXT PRIMARY KEY,
             source_name TEXT,
-            data_collection_date {ts_type}
+            data_collection_date {ts_type},
+            ds_ids {json_type}
         );
         """,
         f"""
@@ -172,6 +173,7 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         f"""
         CREATE TABLE IF NOT EXISTS {q('sme_businesses')} (
             business_id TEXT PRIMARY KEY,
+            pipeline_run_id TEXT REFERENCES {q('pipeline_runs')}(pipeline_run_id),
             business_name TEXT,
             gps_latitude DOUBLE PRECISION,
             gps_longitude DOUBLE PRECISION,
@@ -196,6 +198,7 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         f"""
         CREATE TABLE IF NOT EXISTS {q('ds_poi_attractions')} (
             osm_uid TEXT PRIMARY KEY,
+            pipeline_run_id TEXT REFERENCES {q('pipeline_runs')}(pipeline_run_id),
             osm_element_type TEXT,
             osm_element_id BIGINT,
             poi_name TEXT,
@@ -230,10 +233,12 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
         ("idx_gn_division_master_dest_type", "gn_division_master", "destination_type"),
         ("idx_sme_businesses_ds_id", "sme_businesses", "ds_id"),
         ("idx_sme_businesses_gn_id", "sme_businesses", "gn_id"),
+        ("idx_sme_businesses_run_id", "sme_businesses", "pipeline_run_id"),
         ("idx_sme_business_categories_cat", "sme_business_categories", "business_category"),
         ("idx_sme_business_categories_ds_id", "sme_business_categories", "ds_id"),
         ("idx_ds_poi_attractions_ds_id", "ds_poi_attractions", "ds_id"),
         ("idx_ds_poi_attractions_primary_gn_id", "ds_poi_attractions", "primary_gn_id"),
+        ("idx_ds_poi_attractions_run_id", "ds_poi_attractions", "pipeline_run_id"),
         ("idx_ds_poi_attractions_group_subtype", "ds_poi_attractions", "poi_group, poi_subtype"),
         ("idx_poi_gn_intersections_gn_id", "poi_gn_intersections", "gn_id"),
         ("idx_poi_gn_intersections_ds_id", "poi_gn_intersections", "ds_id"),
@@ -268,7 +273,8 @@ def _build_ddl_statements(is_postgres: bool, schema_name: Optional[str]) -> List
             b.business_status,
             b.data_collection_at,
             b.data_source
-            {', b.geometry' if is_postgres else ''}
+            {', b.geometry' if is_postgres else ''},
+            b.pipeline_run_id
         FROM {q('sme_businesses')} b
         JOIN {q('sme_business_categories')} c ON b.business_id = c.business_id;
         """
@@ -356,7 +362,22 @@ def ensure_normalized_schema(engine: Any, logger: Optional[Any] = None) -> None:
             _log(logger, f"Dropped deprecated column(s) {cols_to_drop} from gn_division_master.")
 
     stmts = _build_ddl_statements(is_postgres=is_postgres, schema_name=schema_name)
+    json_type = "JSONB" if is_postgres else "TEXT"
+    add_columns_if_missing = [
+        ("pipeline_runs", "ds_ids", json_type),
+        ("sme_businesses", "pipeline_run_id", f"TEXT REFERENCES {_qualify('pipeline_runs', schema_name)}(pipeline_run_id)"),
+        ("ds_poi_attractions", "pipeline_run_id", f"TEXT REFERENCES {_qualify('pipeline_runs', schema_name)}(pipeline_run_id)"),
+    ]
     with engine.begin() as conn:
+        # Upgrade existing normalized tables in place before creating indexes/views
+        for tbl_name, col_name, col_def in add_columns_if_missing:
+            if inspector.has_table(tbl_name, schema=schema_name):
+                tbl_cols = {c["name"] for c in inspector.get_columns(tbl_name, schema=schema_name)}
+                if col_name not in tbl_cols:
+                    q_tbl = _qualify(tbl_name, schema_name)
+                    conn.execute(text(f'ALTER TABLE {q_tbl} ADD COLUMN "{col_name}" {col_def};'))
+                    _log(logger, f"Added '{col_name}' column to '{tbl_name}'.")
+
         for stmt in stmts:
             conn.execute(text(stmt))
 
@@ -548,16 +569,31 @@ def prepare_admin_gn_df(
     return pd.DataFrame(list(records.values()))
 
 
-def prepare_pipeline_runs_df(master_df: pd.DataFrame) -> pd.DataFrame:
+def prepare_pipeline_runs_df(
+    master_df: Optional[pd.DataFrame],
+    ds_ids: Optional[List[str]] = None,
+) -> pd.DataFrame:
     """Extracts unique pipeline run metadata for pipeline_runs."""
-    if master_df.empty or "pipeline_run_id" not in master_df.columns:
-        return pd.DataFrame(columns=["pipeline_run_id", "source_name", "data_collection_date"])
+    if master_df is None or master_df.empty or "pipeline_run_id" not in master_df.columns:
+        return pd.DataFrame(columns=["pipeline_run_id", "source_name", "data_collection_date", "ds_ids"])
     cols = [c for c in ("pipeline_run_id", "source_name", "data_collection_date") if c in master_df.columns]
     runs = master_df[cols].dropna(subset=["pipeline_run_id"]).drop_duplicates(subset=["pipeline_run_id"]).copy()
     for missing in ("source_name", "data_collection_date"):
         if missing not in runs.columns:
             runs[missing] = None
-    return runs[["pipeline_run_id", "source_name", "data_collection_date"]]
+    if ds_ids is not None:
+        runs["ds_ids"] = json.dumps(sorted(set(ds_ids)))
+    elif "ds_id" in master_df.columns:
+        run_ds_map = (
+            master_df.dropna(subset=["pipeline_run_id", "ds_id"])
+            .groupby("pipeline_run_id")["ds_id"]
+            .apply(lambda s: json.dumps(sorted(set(str(x).strip() for x in s))))
+            .to_dict()
+        )
+        runs["ds_ids"] = runs["pipeline_run_id"].map(run_ds_map)
+    else:
+        runs["ds_ids"] = None
+    return runs[["pipeline_run_id", "source_name", "data_collection_date", "ds_ids"]]
 
 
 def prepare_gn_master_df(master_df: pd.DataFrame) -> pd.DataFrame:
@@ -574,7 +610,10 @@ def prepare_gn_master_df(master_df: pd.DataFrame) -> pd.DataFrame:
     return df[GN_MASTER_COLUMNS]
 
 
-def prepare_sme_business_dfs(biz_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def prepare_sme_business_dfs(
+    biz_df: pd.DataFrame,
+    pipeline_run_id: Optional[str] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Splits flat business records into normalized sme_businesses and sme_business_categories."""
     if biz_df.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -585,6 +624,7 @@ def prepare_sme_business_dfs(biz_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Dat
 
     biz_norm = pd.DataFrame({
         "business_id": df["Business_ID"].map(_clean_str),
+        "pipeline_run_id": pipeline_run_id,
         "business_name": df["Business_Name"].map(_clean_str) if "Business_Name" in df.columns else None,
         "gps_latitude": pd.to_numeric(df[lat_col], errors="coerce") if lat_col in df.columns else None,
         "gps_longitude": pd.to_numeric(df[lon_col], errors="coerce") if lon_col in df.columns else None,
@@ -614,7 +654,10 @@ def prepare_sme_business_dfs(biz_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Dat
     return businesses_df, cats_df
 
 
-def prepare_poi_dfs(poi_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def prepare_poi_dfs(
+    poi_df: pd.DataFrame,
+    pipeline_run_id: Optional[str] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Splits flat POI master records into data_licenses, ds_poi_attractions, and poi_gn_intersections."""
     if poi_df.empty:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
@@ -634,6 +677,7 @@ def prepare_poi_dfs(poi_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, p
 
     pois_norm = pd.DataFrame({
         "osm_uid": df["OSM_UID"].map(_clean_str),
+        "pipeline_run_id": pipeline_run_id,
         "osm_element_type": df["OSM_Element_Type"].map(_clean_str) if "OSM_Element_Type" in df.columns else None,
         "osm_element_id": pd.to_numeric(df["OSM_Element_ID"], errors="coerce").astype("Int64") if "OSM_Element_ID" in df.columns else None,
         "poi_name": df["POI_Name"].map(_clean_str) if "POI_Name" in df.columns else None,

@@ -412,21 +412,28 @@ class SupabasePostGISExporter:
         )
         return True
 
-    def _sync_gn_master(self, conn: Any, master_df: pd.DataFrame, if_exists: str) -> bool:
-        runs_df = prepare_pipeline_runs_df(master_df)
-        if not runs_df.empty:
-            self._upsert_records(
-                conn=conn,
-                table_name="pipeline_runs",
-                records=self._df_to_records(runs_df),
-                insert_cols=["pipeline_run_id", "source_name", "data_collection_date"],
-                conflict_cols=["pipeline_run_id"],
-                update_exprs={
-                    "source_name": "COALESCE(EXCLUDED.source_name, pipeline_runs.source_name)",
-                    "data_collection_date": "COALESCE(EXCLUDED.data_collection_date, pipeline_runs.data_collection_date)",
-                },
-            )
+    def _sync_pipeline_runs(
+        self, conn: Any, master_df: Optional[pd.DataFrame], ds_ids: Optional[List[str]] = None
+    ) -> None:
+        runs_df = prepare_pipeline_runs_df(master_df, ds_ids=ds_ids)
+        if runs_df.empty:
+            return
+        value_exprs = {"ds_ids": "CAST(:ds_ids AS JSONB)"} if self._is_postgres() else None
+        self._upsert_records(
+            conn=conn,
+            table_name="pipeline_runs",
+            records=self._df_to_records(runs_df),
+            insert_cols=["pipeline_run_id", "source_name", "data_collection_date", "ds_ids"],
+            conflict_cols=["pipeline_run_id"],
+            update_exprs={
+                "source_name": "COALESCE(EXCLUDED.source_name, pipeline_runs.source_name)",
+                "data_collection_date": "COALESCE(EXCLUDED.data_collection_date, pipeline_runs.data_collection_date)",
+                "ds_ids": "COALESCE(EXCLUDED.ds_ids, pipeline_runs.ds_ids)",
+            },
+            value_exprs=value_exprs,
+        )
 
+    def _sync_gn_master(self, conn: Any, master_df: pd.DataFrame, if_exists: str) -> bool:
         clean_master = prepare_gn_master_df(master_df)
         if clean_master.empty:
             return False
@@ -451,8 +458,14 @@ class SupabasePostGISExporter:
         )
         return True
 
-    def _sync_businesses(self, conn: Any, biz_df: pd.DataFrame, if_exists: str) -> Dict[str, bool]:
-        businesses_df, cats_df = prepare_sme_business_dfs(biz_df)
+    def _sync_businesses(
+        self,
+        conn: Any,
+        biz_df: pd.DataFrame,
+        if_exists: str,
+        pipeline_run_id: Optional[str] = None,
+    ) -> Dict[str, bool]:
+        businesses_df, cats_df = prepare_sme_business_dfs(biz_df, pipeline_run_id=pipeline_run_id)
         if businesses_df.empty:
             return {"sme_businesses": False, "sme_business_categories": False}
 
@@ -468,7 +481,7 @@ class SupabasePostGISExporter:
             self._delete_matching_rows(conn, "sme_businesses", schema_name, "business_id", biz_ids)
 
         biz_cols = [
-            "business_id", "business_name", "gps_latitude", "gps_longitude",
+            "business_id", "pipeline_run_id", "business_name", "gps_latitude", "gps_longitude",
             "gn_id", "ds_id", "assignment_method", "google_rating",
             "review_count", "business_status", "data_collection_at", "data_source",
             *(["geometry"] if is_pg else []),
@@ -508,8 +521,14 @@ class SupabasePostGISExporter:
 
         return {"sme_businesses": True, "sme_business_categories": cats_ok}
 
-    def _sync_pois(self, conn: Any, poi_df: pd.DataFrame, if_exists: str) -> Dict[str, bool]:
-        licenses_df, pois_df, intersections_df = prepare_poi_dfs(poi_df)
+    def _sync_pois(
+        self,
+        conn: Any,
+        poi_df: pd.DataFrame,
+        if_exists: str,
+        pipeline_run_id: Optional[str] = None,
+    ) -> Dict[str, bool]:
+        licenses_df, pois_df, intersections_df = prepare_poi_dfs(poi_df, pipeline_run_id=pipeline_run_id)
         if pois_df.empty:
             return {"ds_poi_attractions": False, "poi_gn_intersections": False}
 
@@ -548,7 +567,7 @@ class SupabasePostGISExporter:
             conn.execute(del_pois_stmt, {"ds_ids": clean_ds_ids})
 
         poi_cols = [
-            "osm_uid", "osm_element_type", "osm_element_id", "poi_name",
+            "osm_uid", "pipeline_run_id", "osm_element_type", "osm_element_id", "poi_name",
             "poi_group", "poi_subtype", "poi_point_on_surface_lat",
             "poi_point_on_surface_lon", "poi_area_km2", "geometry_type",
             "primary_gn_id", "ds_id", "raw_osm_tags", "osm_extraction_at",
@@ -638,17 +657,26 @@ class SupabasePostGISExporter:
             gn_gdf=gn_gdf, master_df=master_df, biz_df=biz_df, poi_df=poi_df
         )
 
+        pipeline_run_id: Optional[str] = None
+        if master_df is not None and not master_df.empty and "pipeline_run_id" in master_df.columns:
+            run_vals = master_df["pipeline_run_id"].dropna()
+            if not run_vals.empty:
+                pipeline_run_id = str(run_vals.iloc[0]).strip() or None
+
+        synced_ds_ids = admin_ds_df["ds_id"].dropna().astype(str).tolist() if not admin_ds_df.empty else []
+
         with self.engine.begin() as conn:
             if not admin_ds_df.empty:
                 results["admin_ds_divisions"] = self._sync_admin_ds(conn, admin_ds_df)
             if not admin_gn_df.empty:
                 results["admin_gn_boundaries"] = self._sync_admin_gn(conn, admin_gn_df)
             if master_df is not None and not master_df.empty:
+                self._sync_pipeline_runs(conn, master_df, ds_ids=synced_ds_ids)
                 results["gn_division_master"] = self._sync_gn_master(conn, master_df, if_exists=if_exists)
             if biz_df is not None and not biz_df.empty:
-                results.update(self._sync_businesses(conn, biz_df, if_exists=if_exists))
+                results.update(self._sync_businesses(conn, biz_df, if_exists=if_exists, pipeline_run_id=pipeline_run_id))
             if poi_df is not None and not poi_df.empty:
-                results.update(self._sync_pois(conn, poi_df, if_exists=if_exists))
+                results.update(self._sync_pois(conn, poi_df, if_exists=if_exists, pipeline_run_id=pipeline_run_id))
 
         self._log(f"[OK] Normalized database sync complete: {results}")
         return results

@@ -336,7 +336,15 @@ def test_normalized_schema_full_sync_and_accumulation(tmp_path):
     biz_tbl = pd.read_sql_table("sme_businesses", exporter.engine)
     cat_tbl = pd.read_sql_table("sme_business_categories", exporter.engine)
     assert len(biz_tbl) == 1
+    assert biz_tbl["pipeline_run_id"].iloc[0] == "RUN-1"
     assert len(cat_tbl) == 2
+
+    poi_tbl = pd.read_sql_table("ds_poi_attractions", exporter.engine)
+    assert poi_tbl["pipeline_run_id"].iloc[0] == "RUN-2"
+
+    runs_tbl = pd.read_sql_table("pipeline_runs", exporter.engine)
+    assert set(runs_tbl["pipeline_run_id"]) == {"RUN-1", "RUN-2"}
+    assert "LK3239" in runs_tbl[runs_tbl["pipeline_run_id"] == "RUN-1"]["ds_ids"].iloc[0]
 
     with exporter.engine.connect() as conn:
         view_rows = conn.execute(text("SELECT business_id, business_category FROM v_sme_business_records")).fetchall()
