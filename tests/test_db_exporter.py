@@ -370,3 +370,22 @@ def test_legacy_schema_detection_and_reset(tmp_path):
     assert "admin_ds_divisions" in inspector.get_table_names()
     assert "sme_businesses" in inspector.get_table_names()
     assert "poi_gn_intersections" in inspector.get_table_names()
+
+
+def test_sync_skips_empty_zero_byte_csv(tmp_path):
+    db_file = tmp_path / "empty_csv.db"
+    exporter = SupabasePostGISExporter(db_url=f"sqlite:///{db_file}")
+
+    out = tmp_path / "out"
+    out.mkdir()
+    pd.DataFrame({"ds_id": ["LK3239"], "gn_id": ["G1"]}).to_csv(
+        out / "gn_division_master_dataset.csv", index=False
+    )
+    # 0-byte empty CSVs (e.g. when no businesses/POIs were harvested)
+    (out / "business_records_gn.csv").write_text("")
+    (out / "ds_poi_attraction_master.csv").write_text("")
+
+    res = exporter.sync_from_output_dir(output_dir=out)
+    assert res["gn_division_master"] is True
+    assert "sme_businesses" not in res
+    assert "ds_poi_attractions" not in res

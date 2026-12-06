@@ -596,9 +596,20 @@ class SupabasePostGISExporter:
         biz_csv = out_path / "business_records_gn.csv"
         poi_csv = out_path / "ds_poi_attraction_master.csv"
 
-        master_df = pd.read_csv(master_csv) if master_csv.exists() else None
-        biz_df = pd.read_csv(biz_csv) if biz_csv.exists() else None
-        poi_df = pd.read_csv(poi_csv) if poi_csv.exists() else None
+        def _safe_read_csv(csv_path: Path) -> Optional[pd.DataFrame]:
+            if not csv_path.exists() or csv_path.stat().st_size == 0:
+                if csv_path.exists():
+                    self._log(f"Skipping empty CSV file: {csv_path}", level="warning")
+                return None
+            try:
+                return pd.read_csv(csv_path)
+            except pd.errors.EmptyDataError:
+                self._log(f"Skipping CSV with no columns: {csv_path}", level="warning")
+                return None
+
+        master_df = _safe_read_csv(master_csv)
+        biz_df = _safe_read_csv(biz_csv)
+        poi_df = _safe_read_csv(poi_csv)
 
         admin_ds_df = prepare_admin_ds_df(
             gn_gdf=gn_gdf, ds_gdf=ds_gdf, master_df=master_df, biz_df=biz_df, poi_df=poi_df

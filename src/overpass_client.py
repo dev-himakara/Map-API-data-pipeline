@@ -1,5 +1,6 @@
+import random
 import time
-from typing import Dict, Any
+from typing import Dict, Any, List, Optional
 import requests
 
 from src.cache_manager import CacheManager
@@ -16,10 +17,10 @@ class OverpassClient:
         cache_manager: CacheManager,
         logger,
         overpass_url: str = "https://overpass-api.de/api/interpreter",
-        fallback_urls: list = None,
-        request_delay_seconds: float = 1.0,
+        fallback_urls: Optional[List[str]] = None,
+        request_delay_seconds: float = 2.0,
         timeout_seconds: int = 90,
-        max_retries: int = 2
+        max_retries: int = 3
     ):
         self.cache_manager = cache_manager
         self.logger = logger
@@ -44,7 +45,7 @@ class OverpassClient:
         resume: bool = True
     ) -> Dict[str, Any]:
         """
-        Executes a custom Overpass QL query string and handles caching, retry, and endpoint rotation.
+        Executes a custom Overpass QL query string and handles caching, exponential backoff, and endpoint rotation.
         """
         if resume and self.cache_manager.has_osm_roads_cache(cache_key):
             self.logger.info(f"CACHE HIT: OSM Overpass for Key={cache_key}")
@@ -56,7 +57,7 @@ class OverpassClient:
         for attempt in range(self.max_retries):
             for endpoint in self.endpoints:
                 try:
-                    self.logger.info(f"Trying Overpass endpoint: {endpoint} (Attempt {attempt + 1})")
+                    self.logger.info(f"Trying Overpass endpoint: {endpoint} (Attempt {attempt + 1}/{self.max_retries})")
                     res = requests.post(
                         endpoint,
                         data={"data": query},
@@ -65,17 +66,24 @@ class OverpassClient:
                     )
                     if res.status_code == 200:
                         data = res.json()
-                        self.cache_manager.save_osm_roads_cache(cache_key, data)
-                        self.live_request_count += 1
-                        time.sleep(self.request_delay_seconds)
-                        return data
+                        if isinstance(data, dict) and "elements" in data:
+                            self.cache_manager.save_osm_roads_cache(cache_key, data)
+                            self.live_request_count += 1
+                            time.sleep(self.request_delay_seconds)
+                            return data
+                        self.logger.warning(f"Overpass endpoint {endpoint} returned unexpected JSON payload.")
+                    else:
+                        self.logger.warning(f"Overpass endpoint {endpoint} returned HTTP {res.status_code}.")
 
-                    self.logger.warning(f"Overpass endpoint {endpoint} returned HTTP {res.status_code}.")
-
-                except requests.RequestException as e:
+                except (requests.RequestException, ValueError) as e:
                     self.logger.warning(f"Overpass endpoint {endpoint} failed/timed out: {e}")
 
-            time.sleep(2.0)
+                time.sleep(1.0)
+
+            if attempt < self.max_retries - 1:
+                backoff_s = min(3.0 * (2 ** attempt) + random.uniform(0.0, 1.5), 30.0)
+                self.logger.info(f"Waiting {backoff_s:.1f}s before next Overpass retry attempt...")
+                time.sleep(backoff_s)
 
         self.failed_request_count += 1
         self.logger.error(f"All Overpass endpoints failed for Key={cache_key}.")

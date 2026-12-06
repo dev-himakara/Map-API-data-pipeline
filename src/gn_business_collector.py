@@ -95,7 +95,7 @@ class GNBusinessCollector:
                 inc_type = getattr(q, "Google_Included_Type", q.get("Google_Included_Type") if isinstance(q, dict) else "lodging")
 
                 # Fetch API response or load from cache
-                if self.cache_manager.has_google_places_cache(gn_id, cat_name):
+                if resume and self.cache_manager.has_google_places_cache(gn_id, cat_name):
                     res_data = self.cache_manager.load_google_places_cache(gn_id, cat_name)
                 elif self.places_client:
                     res_data = self.places_client.search_nearby(

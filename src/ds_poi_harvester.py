@@ -1,4 +1,5 @@
 import json
+import re
 import yaml
 from pathlib import Path
 from datetime import datetime
@@ -6,7 +7,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
 import geopandas as gpd
 import shapely.geometry as sg
-from shapely.ops import transform
+from shapely.ops import transform, unary_union
 import pyproj
 
 from src.overpass_client import OverpassClient
@@ -70,7 +71,7 @@ class DSPOIHarvester:
         return None
 
     def build_ds_overpass_query(self, lat: float, lon: float, radius_m: float) -> str:
-        """Constructs fast, key-grouped Overpass query covering taxonomy features using center output."""
+        """Constructs fast, key-grouped Overpass query covering taxonomy features using full geometry output."""
         key_vals: Dict[str, set] = {}
         wildcard_keys: set = set()
 
@@ -86,9 +87,15 @@ class DSPOIHarvester:
                     wildcard_keys.add(wk)
 
         clauses = []
-        for k, vals in key_vals.items():
-            for v in sorted(vals):
-                clauses.append(f'nwr["{k}"="{v}"](around:{int(radius_m)},{lat},{lon});')
+        for k in sorted(key_vals.keys()):
+            if k in wildcard_keys:
+                continue
+            vals = sorted(key_vals[k])
+            if len(vals) == 1:
+                clauses.append(f'nwr["{k}"="{vals[0]}"](around:{int(radius_m)},{lat},{lon});')
+            elif len(vals) > 1:
+                escaped = "|".join(re.escape(v) for v in vals)
+                clauses.append(f'nwr["{k}"~"^({escaped})$"](around:{int(radius_m)},{lat},{lon});')
         for wk in sorted(wildcard_keys):
             clauses.append(f'nwr["{wk}"](around:{int(radius_m)},{lat},{lon});')
 
@@ -98,9 +105,73 @@ class DSPOIHarvester:
 (
   {query_body}
 );
-out center qt;
+out geom qt;
 """
         return full_query
+
+    @staticmethod
+    def _coords_to_geom(coords: List[Tuple[float, float]]) -> Optional[sg.base.BaseGeometry]:
+        if len(coords) < 2:
+            return None
+        if len(coords) >= 4 and coords[0] == coords[-1]:
+            poly = sg.Polygon(coords)
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            return poly if not poly.is_empty else None
+        return sg.LineString(coords)
+
+    def _extract_element_geometry(
+        self,
+        elem: Dict[str, Any],
+        transformer_to_metric: pyproj.Transformer,
+    ) -> Tuple[Optional[sg.base.BaseGeometry], Optional[float], Optional[float], Optional[float]]:
+        """
+        Extracts Shapely geometry, representative (lat, lon) Point-On-Surface,
+        and equal-area km^2 (for polygonal features) from an OSM element.
+        """
+        elem_type = elem.get("type", "node")
+        poi_geom: Optional[sg.base.BaseGeometry] = None
+
+        if elem_type == "node":
+            lat, lon = elem.get("lat"), elem.get("lon")
+            if lat is not None and lon is not None:
+                poi_geom = sg.Point(float(lon), float(lat))
+        elif elem_type in ("way", "relation"):
+            if "geometry" in elem and isinstance(elem["geometry"], list):
+                coords = [(float(p["lon"]), float(p["lat"])) for p in elem["geometry"] if "lon" in p and "lat" in p]
+                poi_geom = self._coords_to_geom(coords)
+            elif "members" in elem and isinstance(elem["members"], list):
+                member_geoms = []
+                for m in elem["members"]:
+                    m_geom_pts = m.get("geometry")
+                    if isinstance(m_geom_pts, list) and len(m_geom_pts) >= 2:
+                        m_coords = [(float(p["lon"]), float(p["lat"])) for p in m_geom_pts if "lon" in p and "lat" in p]
+                        mg = self._coords_to_geom(m_coords)
+                        if mg is not None:
+                            member_geoms.append(mg)
+                if member_geoms:
+                    poi_geom = unary_union(member_geoms)
+
+            if poi_geom is None:
+                center = elem.get("center")
+                if center and "lat" in center and "lon" in center:
+                    poi_geom = sg.Point(float(center["lon"]), float(center["lat"]))
+
+        if poi_geom is None or poi_geom.is_empty:
+            return None, None, None, None
+
+        rep_pt = poi_geom if isinstance(poi_geom, sg.Point) else poi_geom.representative_point()
+        rep_lat, rep_lon = float(rep_pt.y), float(rep_pt.x)
+
+        poi_area_km2 = None
+        if poi_geom.area > 0:
+            try:
+                geom_metric = transform(transformer_to_metric.transform, poi_geom)
+                poi_area_km2 = round(float(geom_metric.area) / 1e6, 6)
+            except Exception:
+                poi_area_km2 = None
+
+        return poi_geom, rep_lat, rep_lon, poi_area_km2
 
     def harvest_ds_pois(
         self,
@@ -156,33 +227,11 @@ out center qt;
                 poi_group, poi_subtype = classification
                 poi_name = tags.get("name", tags.get("name:en", f"Unnamed {poi_subtype}"))
 
-                # Determine location and representative Point-On-Surface
-                poi_area_km2 = None
+                # Determine location, full geometry, and representative Point-On-Surface
                 geom_type = elem_type
-                poi_geom = None
-                rep_lat, rep_lon = None, None
-
-                if elem_type == "node":
-                    lat, lon = elem.get("lat"), elem.get("lon")
-                    if lat is not None and lon is not None:
-                        rep_lat, rep_lon = float(lat), float(lon)
-                        poi_geom = sg.Point(rep_lon, rep_lat)
-                elif elem_type in ("way", "relation"):
-                    center = elem.get("center")
-                    if center and "lat" in center and "lon" in center:
-                        rep_lat, rep_lon = float(center["lat"]), float(center["lon"])
-                        poi_geom = sg.Point(rep_lon, rep_lat)
-                    elif "geometry" in elem and len(elem["geometry"]) >= 3:
-                        coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
-                        poly_geom = sg.Polygon(coords)
-                        rep_pt = poly_geom.representative_point()
-                        rep_lat, rep_lon = float(rep_pt.y), float(rep_pt.x)
-                        poi_geom = poly_geom
-                        try:
-                            poly_metric = transform(transformer_to_metric.transform, poly_geom)
-                            poi_area_km2 = round(float(poly_metric.area) / 1e6, 6)
-                        except Exception:
-                            poi_area_km2 = None
+                poi_geom, rep_lat, rep_lon, poi_area_km2 = self._extract_element_geometry(
+                    elem, transformer_to_metric
+                )
 
                 if rep_lat is None or rep_lon is None:
                     continue
@@ -239,7 +288,15 @@ out center qt;
                 }
                 poi_records.append(rec)
 
-        poi_master_df = pd.DataFrame(poi_records)
+        poi_cols = [
+            "OSM_Element_Type", "OSM_Element_ID", "OSM_UID", "POI_Name",
+            "POI_Group", "POI_Subtype", "POI_PointOnSurface_Lat",
+            "POI_PointOnSurface_Lon", "POI_Area_km2", "Geometry_Type",
+            "Primary_GN_Division_ID", "Intersecting_GN_Divisions_JSON",
+            "DS_Division_ID", "Raw_OSM_Tags_JSON", "OSM_Extraction_At",
+            "OSM_Data_License", "Attribution_Text",
+        ]
+        poi_master_df = pd.DataFrame(poi_records, columns=poi_cols)
         output_dir = Path("output")
         output_dir.mkdir(parents=True, exist_ok=True)
         csv_path = output_dir / "ds_poi_attraction_master.csv"

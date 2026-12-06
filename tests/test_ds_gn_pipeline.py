@@ -194,3 +194,99 @@ def test_ds_gn_validator(sample_polygons):
     assert passed_rules["H.2"] is True
     assert passed_rules["H.4"] is True
     assert passed_rules["H.5"] is True
+
+
+def test_poi_query_grouped_and_way_area_extracted(sample_polygons):
+    import json
+
+    gn_gdf, ds_gdf = sample_polygons
+    mock_overpass = MagicMock()
+    mock_overpass.timeout_seconds = 60
+    # Polygon spanning both GN001 (80.0-80.1) and GN002 (80.1-80.2)
+    mock_overpass.query_overpass.return_value = {
+        "elements": [
+            {
+                "type": "way",
+                "id": 42,
+                "tags": {"natural": "beach", "name": "Long Beach"},
+                "center": {"lat": 6.05, "lon": 80.1},
+                "geometry": [
+                    {"lat": 6.04, "lon": 80.08},
+                    {"lat": 6.04, "lon": 80.12},
+                    {"lat": 6.06, "lon": 80.12},
+                    {"lat": 6.06, "lon": 80.08},
+                    {"lat": 6.04, "lon": 80.08},
+                ],
+            }
+        ]
+    }
+
+    harvester = DSPOIHarvester(overpass_client=mock_overpass, cache_manager=MagicMock(), logger=logger)
+    q = harvester.build_ds_overpass_query(6.05, 80.1, 15000.0)
+    assert "out geom qt;" in q
+    assert 'nwr["natural"~"' in q
+
+    poi_df = harvester.harvest_ds_pois(ds_gdf, gn_gdf)
+    assert len(poi_df) == 1
+    assert poi_df["POI_Area_km2"].iloc[0] is not None
+    assert poi_df["POI_Area_km2"].iloc[0] > 0
+    intersecting = json.loads(poi_df["Intersecting_GN_Divisions_JSON"].iloc[0])
+    assert set(intersecting) == {"GN001", "GN002"}
+
+
+def test_accessibility_transport_access_counts_and_null_distance(sample_polygons):
+    gn_gdf, ds_gdf = sample_polygons
+    mock_overpass = MagicMock()
+    gn1_lat = gn_gdf.iloc[0]["GN_PointOnSurface_Lat"]
+    gn1_lon = gn_gdf.iloc[0]["GN_PointOnSurface_Lon"]
+    mock_overpass.query_overpass.return_value = {
+        "elements": [
+            {"type": "node", "id": 1, "lat": gn1_lat + 0.005, "lon": gn1_lon, "tags": {"amenity": "bus_station"}},
+            {"type": "node", "id": 2, "lat": gn1_lat + 0.002, "lon": gn1_lon, "tags": {"highway": "bus_stop"}},
+            {"type": "node", "id": 3, "lat": gn1_lat + 0.030, "lon": gn1_lon, "tags": {"railway": "station"}},
+        ]
+    }
+
+    analyzer = GNAccessibilityAnalyzer(overpass_client=mock_overpass, cache_manager=MagicMock(), logger=logger)
+    access_df = analyzer.process_gn_accessibility(gn_gdf, ds_gdf)
+
+    gn1 = access_df[access_df["GN_Division_ID"] == "GN001"].iloc[0]
+    assert gn1["Count_Transport_Access_within_2km"] == 2
+    assert gn1["Count_Transport_Access_within_5km"] == 3
+    assert gn1["Distance_to_Nearest_Transport_Access_m"] < 500.0
+
+    # Verify missing Transport_Access distance stays NULL instead of 0.0 in GNMasterPipeline
+    biz_summary = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "GN_Area_km2": 1.0},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "GN_Area_km2": 1.0},
+    ])
+    empty_access = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01", "Distance_to_Nearest_Bus_Station_m": None, "Distance_to_Nearest_Railway_Station_m": None, "Distance_to_Nearest_Main_Road_m": None},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01", "Distance_to_Nearest_Bus_Station_m": None, "Distance_to_Nearest_Railway_Station_m": None, "Distance_to_Nearest_Main_Road_m": None},
+    ])
+    poi_summary = pd.DataFrame([
+        {"GN_Division_ID": "GN001", "DS_Division_ID": "DS01"},
+        {"GN_Division_ID": "GN002", "DS_Division_ID": "DS01"},
+    ])
+    master_df = GNMasterPipeline(logger=logger).build_gn_master_dataset(
+        gn_gdf, biz_summary, empty_access, poi_summary
+    )
+    assert pd.isna(master_df["distance_to_nearest_Transport_Access_m"]).all()
+
+
+def test_business_collector_respects_resume_false(sample_polygons):
+    gn_gdf, _ = sample_polygons
+    gn_sub = gn_gdf.iloc[[0]].copy()
+    mock_cache = MagicMock()
+    mock_cache.has_google_places_cache.return_value = True
+    mock_places = MagicMock()
+    mock_places.search_nearby.return_value = {"places": []}
+
+    collector = GNBusinessCollector(places_client=mock_places, cache_manager=mock_cache, logger=logger)
+    collector.collect_and_assign_businesses(
+        gn_sub,
+        category_queries=[{"SME_Category": "Accommodation", "Google_Included_Type": "lodging"}],
+        resume=False,
+    )
+    mock_cache.load_google_places_cache.assert_not_called()
+    mock_places.search_nearby.assert_called_once()

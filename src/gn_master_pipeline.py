@@ -54,7 +54,10 @@ class GNMasterPipeline:
         access_cols = {"GN_Division_ID": "gn_id", "DS_Division_ID": "ds_id", 
                        "Distance_to_Nearest_Bus_Station_m": "distance_to_bus_station_m",
                        "Distance_to_Nearest_Main_Road_m": "distance_to_main_road_m",
-                       "Distance_to_Nearest_Railway_Station_m": "distance_to_railway_station_m"}
+                       "Distance_to_Nearest_Railway_Station_m": "distance_to_railway_station_m",
+                       "Distance_to_Nearest_Transport_Access_m": "distance_to_nearest_Transport_Access_m",
+                       "Count_Transport_Access_within_2km": "count_Transport_Access_within_2km",
+                       "Count_Transport_Access_within_5km": "count_Transport_Access_within_5km"}
         merged = merged.merge(
             accessibility_summary_df.rename(columns=access_cols),
             on=["gn_id", "ds_id"],
@@ -108,11 +111,15 @@ class GNMasterPipeline:
         merged["data_collection_date"] = pd.to_datetime(datetime.now().isoformat())
         merged["data_quality_flag"] = merged.apply(evaluate_quality, axis=1)
 
-        # Transport_Access defaults
-        merged["distance_to_nearest_Transport_Access_m"] = merged[["distance_to_bus_station_m", "distance_to_railway_station_m"]].min(axis=1)
-        merged["distance_to_nearest_Transport_Access_m"] = merged["distance_to_nearest_Transport_Access_m"].fillna(0.0)
-        merged["count_Transport_Access_within_2km"] = 0
-        merged["count_Transport_Access_within_5km"] = 0
+        # Transport_Access metrics (prefer Part D computed values; fall back gracefully if absent)
+        if "distance_to_nearest_Transport_Access_m" not in merged.columns:
+            merged["distance_to_nearest_Transport_Access_m"] = merged[
+                ["distance_to_bus_station_m", "distance_to_railway_station_m"]
+            ].min(axis=1)
+        if "count_Transport_Access_within_2km" not in merged.columns:
+            merged["count_Transport_Access_within_2km"] = 0
+        if "count_Transport_Access_within_5km" not in merged.columns:
+            merged["count_Transport_Access_within_5km"] = 0
 
         # Enforce exact columns and dtypes
         schema_cols = [

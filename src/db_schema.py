@@ -309,14 +309,17 @@ def reset_normalized_schema(engine: Any, logger: Optional[Any] = None) -> None:
     q = lambda tbl: _qualify(tbl, schema_name)
     cascade = " CASCADE" if is_postgres else ""
 
+    inspector = inspect(engine)
+    existing_views = set(inspector.get_view_names(schema=schema_name))
+    existing_tables = set(inspector.get_table_names(schema=schema_name))
+
     with engine.begin() as conn:
-        for view_name in ("v_sme_business_records", "v_ds_poi_attractions"):
-            conn.execute(text(f"DROP VIEW IF EXISTS {q(view_name)}{cascade};"))
+        for view_name in ("v_sme_business_records", "v_ds_poi_attractions", "sme_business_records"):
+            if view_name in existing_views:
+                conn.execute(text(f"DROP VIEW IF EXISTS {q(view_name)}{cascade};"))
         for tbl_name in NORMALIZED_TABLES_DROP_ORDER:
-            # Handle case where sme_business_records was a view vs base table
-            if tbl_name == "sme_business_records":
-                conn.execute(text(f"DROP VIEW IF EXISTS {q(tbl_name)}{cascade};"))
-            conn.execute(text(f"DROP TABLE IF EXISTS {q(tbl_name)}{cascade};"))
+            if tbl_name in existing_tables:
+                conn.execute(text(f"DROP TABLE IF EXISTS {q(tbl_name)}{cascade};"))
 
     _log(logger, "Dropped existing pipeline tables for clean normalized schema creation.")
     ensure_normalized_schema(engine, logger=logger)

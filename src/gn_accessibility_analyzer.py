@@ -165,7 +165,7 @@ out body geom qt;
                 # Extract location or representative point for OSM element
                 if etype == "node":
                     elat, elon = elem.get("lat"), elem.get("lon")
-                    egeom = sg.Point(elon, elat) if (elon and elat) else None
+                    egeom = sg.Point(elon, elat) if (elon is not None and elat is not None) else None
                 elif etype in ("way", "relation") and "geometry" in elem:
                     coords = [(p["lon"], p["lat"]) for p in elem["geometry"]]
                     if len(coords) < 2:
@@ -255,6 +255,24 @@ out body geom qt;
                     min_taxi_dist_m = d
             dist_taxi_m = round(min_taxi_dist_m, 2) if min_taxi_dist_m != float("inf") else None
 
+            # 6. Combined Transport_Access nearest distance & 2km/5km counts
+            deduped_ds_bus_stops = self.deduplicate_bus_stops(bus_stops, distance_threshold_m=50.0)
+            transport_points = bus_stations + deduped_ds_bus_stops + railway_stations + taxi_stands
+            min_transport_dist_m = float("inf")
+            transport_2km = 0
+            transport_5km = 0
+            for tp in transport_points:
+                d = haversine_distance(gn_lat, gn_lon, tp["lat"], tp["lon"])
+                if d < min_transport_dist_m:
+                    min_transport_dist_m = d
+                if d <= 2000.0:
+                    transport_2km += 1
+                if d <= 5000.0:
+                    transport_5km += 1
+            dist_transport_m = (
+                round(min_transport_dist_m, 2) if min_transport_dist_m != float("inf") else None
+            )
+
             rec = {
                 "GN_Division_ID": gn_id,
                 "DS_Division_ID": ds_id,
@@ -266,6 +284,9 @@ out body geom qt;
                 "Has_Railway_Station": has_railway,
                 "Distance_to_Nearest_Railway_Station_m": dist_railway_m,
                 "Distance_to_Nearest_Taxi_Stand_m": dist_taxi_m,
+                "Distance_to_Nearest_Transport_Access_m": dist_transport_m,
+                "Count_Transport_Access_within_2km": transport_2km,
+                "Count_Transport_Access_within_5km": transport_5km,
                 "OSM_Extraction_At": now_iso,
                 "OSM_Data_License": license_str,
                 "Attribution_Text": attr_text

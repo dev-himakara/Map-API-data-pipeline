@@ -124,11 +124,15 @@ def run_ds_gn_pipeline(
         logger=logger
     ) if api_key else None
 
-    overpass_url = loader.settings.get("api", {}).get("overpass", {}).get("url", "https://overpass-api.de/api/interpreter")
+    overpass_cfg = loader.settings.get("api", {}).get("overpass", {})
     overpass_client = OverpassClient(
         cache_manager=cache_mgr,
         logger=logger,
-        overpass_url=overpass_url
+        overpass_url=overpass_cfg.get("url", "https://overpass-api.de/api/interpreter"),
+        fallback_urls=overpass_cfg.get("fallback_urls"),
+        request_delay_seconds=float(overpass_cfg.get("request_delay_seconds", 2.0)),
+        timeout_seconds=int(overpass_cfg.get("timeout_seconds", 90)),
+        max_retries=int(overpass_cfg.get("max_retries", 3)),
     )
 
     queries = loader.load_category_queries()
