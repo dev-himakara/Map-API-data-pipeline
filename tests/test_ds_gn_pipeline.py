@@ -1,3 +1,5 @@
+import shutil
+from pathlib import Path
 import pytest
 import pandas as pd
 import geopandas as gpd
@@ -15,6 +17,15 @@ from src.ds_gn_validator import DSGNValidator
 from src.utils import setup_logger
 
 logger = setup_logger("test_ds_gn")
+
+
+@pytest.fixture(autouse=True)
+def isolate_test_workspace(tmp_path, monkeypatch):
+    """Run pipeline unit tests in an isolated temp directory so real output/ is never overwritten."""
+    repo_root = Path(__file__).resolve().parent.parent
+    if (repo_root / "config").exists():
+        shutil.copytree(repo_root / "config", tmp_path / "config")
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture
