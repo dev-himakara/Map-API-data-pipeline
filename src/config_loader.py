@@ -63,8 +63,7 @@ class ConfigLoader:
             return yaml.safe_load(f) or {}
 
     def get_api_key(self) -> str:
-        api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
-        return api_key
+        return os.getenv("GOOGLE_MAPS_API_KEY", "").strip() or os.getenv("GOOGLE_PLACES_API_KEY", "").strip()
 
     def get_operational_bbox(self) -> "OperationalBBox":
         """Loads and validates the central operational bounding box definition."""

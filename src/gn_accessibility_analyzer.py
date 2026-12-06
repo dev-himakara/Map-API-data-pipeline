@@ -114,7 +114,9 @@ out body geom qt;
         self,
         gn_gdf: gpd.GeoDataFrame,
         ds_gdf: gpd.GeoDataFrame,
-        resume: bool = True
+        resume: bool = True,
+        *,
+        strict: bool = False,
     ) -> pd.DataFrame:
         """
         Computes accessibility summary metrics for each GN division.
@@ -134,6 +136,8 @@ out body geom qt;
                 osm_data = self.fetch_ds_accessibility_osm(ds_row, resume=resume)
                 ds_osm_cache[ds_id] = osm_data
             except Exception as e:
+                if strict:
+                    raise
                 self.logger.error(f"Failed to fetch accessibility data for DS {ds_id}: {e}")
                 ds_osm_cache[ds_id] = {"elements": []}
 

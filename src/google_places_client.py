@@ -21,7 +21,9 @@ class GooglePlacesClient:
         text_search_url: str = "https://places.googleapis.com/v1/places:searchText",
         request_delay_seconds: float = 1.0,
         max_retries: int = 3,
-        retry_backoff_factor: float = 2.0
+        retry_backoff_factor: float = 2.0,
+        *,
+        strict: bool = False,
     ):
         self.api_key = api_key
         self.cache_manager = cache_manager
@@ -31,6 +33,7 @@ class GooglePlacesClient:
         self.request_delay_seconds = request_delay_seconds
         self.max_retries = max_retries
         self.retry_backoff_factor = retry_backoff_factor
+        self.strict = strict
 
         self.live_request_count = 0
         self.cache_hit_count = 0
@@ -105,6 +108,8 @@ class GooglePlacesClient:
                 all_places.extend(new_places)
                 next_page_token = page_response.get("nextPageToken")
             except Exception as e:
+                if self.strict:
+                    raise
                 self.logger.warning(f"Pagination request failed for page {page_count}: {e}")
                 break
 

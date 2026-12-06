@@ -7,6 +7,7 @@ Primary entry point for executing the DS Division / GN Division Data Collection 
 import sys
 from pathlib import Path
 from datetime import datetime
+from uuid import uuid4
 import pandas as pd
 import geopandas as gpd
 import typer
@@ -72,13 +73,36 @@ def run_ds_gn_pipeline(
     """
     Executes Parts A through H of the DS Division / GN Division Data Collection Pipeline.
     """
+    execute_pipeline(ds_id, destination_type, resume, dry_run, db_export, reset_schema)
+
+
+def execute_pipeline(
+    ds_id: str | None,
+    destination_type: str | None = None,
+    resume: bool = True,
+    dry_run: bool = False,
+    db_export: bool = False,
+    reset_schema: bool = False,
+    *,
+    strict: bool = False,
+    gn_boundary: str | None = None,
+    ds_boundary: str | None = None,
+) -> str | None:
+    """Run the collection stages and return the run ID after successful publication."""
+    if strict and not (ds_id and db_export and not dry_run and not reset_schema):
+        raise ValueError("Integrated collection requires one DS and a non-destructive database export.")
     console.print("\n[bold cyan]=== STARTING DS DIVISION / GN DIVISION PIPELINE ===[/bold cyan]")
     loader = ConfigLoader()
+    api_key = None if dry_run else loader.get_api_key()
+    if strict and not api_key:
+        raise ValueError("Google Places credentials are required for integrated collection.")
     cache_mgr = CacheManager()
 
     # Part A: Boundary Data Preparation
     console.print("\n[bold blue]PART A — Boundary Data Preparation[/bold blue]")
-    gn_gdf, ds_gdf, topology_logs = load_and_prepare_ds_gn_boundaries(loader.settings, logger)
+    gn_gdf, ds_gdf, topology_logs = load_and_prepare_ds_gn_boundaries(
+        loader.settings, logger, gn_file_path=gn_boundary, ds_file_path=ds_boundary,
+    )
     console.print(f"[green][OK] Loaded {len(gn_gdf)} GN divisions and {len(ds_gdf)} DS divisions.[/green]")
     console.print("- GN Point-on-Surface and DS Point-on-Surface calculated via representative_point().")
 
@@ -90,6 +114,8 @@ def run_ds_gn_pipeline(
         gn_gdf = gn_gdf[gn_gdf["DS_Division_ID"] == ds_id_clean]
         if ds_gdf.empty or gn_gdf.empty:
             console.print(f"[bold red]Error:[/bold red] DS_Division_ID '{ds_id}' not found in loaded boundaries.")
+            if strict:
+                raise ValueError(f"No boundary coverage for DS {ds_id_clean}.")
             sys.exit(1)
         console.print(
             f"Filtered execution to CLI parameter DS_Division_ID: "
@@ -97,6 +123,11 @@ def run_ds_gn_pipeline(
         )
         if destination_type:
             ds_dest_map[ds_id_clean] = destination_type
+        elif strict:
+            configured = pd.read_csv("input/ds_division_selection.csv")
+            matching = configured.loc[configured["DS_Division_ID"] == ds_id_clean, "Destination_Type"].dropna()
+            if not matching.empty:
+                ds_dest_map[ds_id_clean] = str(matching.iloc[0])
     else:
         sel_frame = load_ds_selection_frame()
         if not sel_frame.empty and "DS_Division_ID" in sel_frame.columns:
@@ -117,11 +148,11 @@ def run_ds_gn_pipeline(
         return
 
     # Initialize API Clients
-    api_key = loader.get_api_key()
     places_client = GooglePlacesClient(
         api_key=api_key or "",
         cache_manager=cache_mgr,
-        logger=logger
+        logger=logger,
+        strict=strict,
     ) if api_key else None
 
     overpass_cfg = loader.settings.get("api", {}).get("overpass", {})
@@ -133,10 +164,13 @@ def run_ds_gn_pipeline(
         request_delay_seconds=float(overpass_cfg.get("request_delay_seconds", 2.0)),
         timeout_seconds=int(overpass_cfg.get("timeout_seconds", 90)),
         max_retries=int(overpass_cfg.get("max_retries", 3)),
+        strict=strict,
     )
 
     queries = loader.load_category_queries()
     enabled_queries = [q for q in queries if getattr(q, "Enabled", "Yes") == "Yes"]
+    if strict and not enabled_queries:
+        raise ValueError("No Google Places category queries are enabled.")
 
     # Part B: Business Data Collection (Google Places API, GN-Scoped)
     console.print("\n[bold blue]PART B — Business Data Collection (Google Maps, GN-Scoped)[/bold blue]")
@@ -153,7 +187,7 @@ def run_ds_gn_pipeline(
     # Part D: Accessibility Data (OSM, GN-Scoped)
     console.print("\n[bold blue]PART D — Accessibility Data (OSM, GN-Scoped)[/bold blue]")
     access_analyzer = GNAccessibilityAnalyzer(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
-    access_summary_df = access_analyzer.process_gn_accessibility(gn_gdf, ds_gdf, resume=resume)
+    access_summary_df = access_analyzer.process_gn_accessibility(gn_gdf, ds_gdf, resume=resume, strict=strict)
     console.print(
         "[green][OK] Computed accessibility, deduplicated bus stop density, road crossing flag & "
         "railway availability (output/gn_accessibility_summary.csv).[/green]"
@@ -173,7 +207,7 @@ def run_ds_gn_pipeline(
 
     # Part G: Final Merged GN-Level Dataset
     console.print("\n[bold blue]PART G — Final Merged GN-Level Dataset[/bold blue]")
-    master_pipeline = GNMasterPipeline(logger=logger)
+    master_pipeline = GNMasterPipeline(logger=logger, run_id=f"RUN-{uuid4().hex}" if strict else None)
     gn_master_df = master_pipeline.build_gn_master_dataset(
         gn_gdf, biz_summary_df, access_summary_df, poi_dist_summary_df, ds_dest_map=ds_dest_map
     )
@@ -186,7 +220,8 @@ def run_ds_gn_pipeline(
     console.print("\n[bold blue]PART H — Validation Suite[/bold blue]")
     validator = DSGNValidator(logger=logger, operational_bbox=loader.get_operational_bbox())
     val_results = validator.validate_pipeline(
-        gn_gdf, ds_gdf, ds_poi_master_df, gn_master_df
+        gn_gdf, ds_gdf, ds_poi_master_df, gn_master_df,
+        projected_crs=loader.settings.get("spatial", {}).get("projected_crs", "EPSG:5234"),
     )
 
     table = Table(title="DS/GN Data Pipeline Validation Results")
@@ -201,6 +236,9 @@ def run_ds_gn_pipeline(
         table.add_row(res["Rule_ID"], res["Rule"], f"[{status_style}]{status_text}[/{status_style}]", res["Details"])
 
     console.print(table)
+    failed_rules = [res["Rule_ID"] for res in val_results if not res["Passed"]]
+    if strict and failed_rules:
+        raise ValueError(f"Collection failed validation: {', '.join(failed_rules)}.")
 
     # Optional PostGIS Database Export
     if db_export:
@@ -208,15 +246,20 @@ def run_ds_gn_pipeline(
         try:
             db_exporter = SupabasePostGISExporter(logger=logger)
             results = db_exporter.sync_from_output_dir(
-                gn_gdf=gn_gdf, ds_gdf=ds_gdf, reset_schema=reset_schema
+                gn_gdf=gn_gdf, ds_gdf=ds_gdf, reset_schema=reset_schema, prepare_schema=not strict,
             )
+            if strict and not results.get("dss_published_batches"):
+                raise RuntimeError("The collected batch was not published successfully.")
             for tbl, ok in results.items():
                 status_str = "[bold green]SYNCED[/bold green]" if ok else "[bold red]FAILED[/bold red]"
                 console.print(f" - Table [yellow]{tbl}[/yellow]: {status_str}")
         except Exception as e:
+            if strict:
+                raise
             console.print(f"[bold red]Database Sync Failed:[/bold red] {e}")
 
     console.print("\n[bold green]=== DS DIVISION / GN DIVISION PIPELINE COMPLETED SUCCESSFULLY ===[/bold green]")
+    return master_pipeline.run_id if strict else None
 
 
 def _detect_output_ds_ids(output_dir: Path = Path("output")) -> set:
