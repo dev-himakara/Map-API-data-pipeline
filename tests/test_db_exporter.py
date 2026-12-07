@@ -19,6 +19,13 @@ def test_db_exporter_missing_url_raises(monkeypatch):
         SupabasePostGISExporter()
 
 
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql"])
+def test_generic_postgres_urls_select_psycopg2(scheme):
+    exporter = SupabasePostGISExporter(f"{scheme}://user:pass@localhost/database")
+
+    assert exporter.engine.dialect.driver == "psycopg2"
+
+
 def test_db_exporter_df_export(tmp_path):
     db_file = tmp_path / "test.db"
     db_url = f"sqlite:///{db_file}"

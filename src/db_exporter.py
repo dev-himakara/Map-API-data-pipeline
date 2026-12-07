@@ -50,9 +50,10 @@ class SupabasePostGISExporter:
                 "Database URL not found. Please set SUPABASE_DB_URL in your .env file or environment."
             )
 
-        # Ensure psycopg2 connection prefix if generic postgresql URI
-        if self.db_url.startswith("postgres://"):
-            self.db_url = self.db_url.replace("postgres://", "postgresql://", 1)
+        # Keep the pipeline on its declared driver across SQLAlchemy versions.
+        scheme, separator, address = self.db_url.partition("://")
+        if separator and scheme in {"postgres", "postgresql"}:
+            self.db_url = f"postgresql+psycopg2://{address}"
 
         self.engine = create_engine(self.db_url, pool_pre_ping=True)
 
