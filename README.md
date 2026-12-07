@@ -87,10 +87,13 @@ python -m src.main validate-boundaries
 ```
 
 ### Step 4: Run Automated Tests
-Runs the offline test suite (25 tests covering spatial bounding box checks, inclusive bounds, coordinate sanity diagnostics, bus stop deduplication, and pipeline mergers):
+Runs the offline test suite (46 tests covering business classification/filtering, saturated-GN subdivision, spatial bounding box checks, bus stop deduplication, database export, and pipeline mergers):
 ```bash
 # Run all tests across the project
 python -m pytest -v
+
+# Run business classification, filtering & subdivision tests
+python -m pytest tests/test_business_classification.py -v
 
 # Run only spatial bounding-box & coordinate sanity tests
 python -m pytest tests/test_spatial_bounds.py -v
@@ -168,12 +171,15 @@ flowchart TD
    - Loads `lka_admin3.geojson` (DS boundaries) and `lka_admin4.geojson` (GN boundaries).
    - Computes `representative_point()` (Point-On-Surface) for 14,043 GN divisions and 339 DS divisions.
 
-2. **Part B — Business Collection (`src/gn_business_collector.py`)**:
-   - Queries Google Places API per GN division across 5 SME categories (**Accommodation**, **Food_Beverage**, **Wellness**, **Retail_Handicrafts**, **Activity_Tour**).
-   - Performs Point-in-Polygon joins and snaps out-of-boundary locations to nearest GN division.
+2. **Part B — Business Collection, Classification & Subdivision (`src/gn_business_collector.py`, `src/business_classifier.py`, `src/google_places_client.py`)**:
+   - Queries Google Places API (New) per GN division across 5 SME categories (**Accommodation**, **Food_Beverage**, **Wellness**, **Retail_Handicrafts**, **Activity_Tour**) using targeted `includedTypes` and `excludedTypes` configured in [`input/category_queries.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/input/category_queries.csv) and [`config/category_mapping.yaml`](file:///e:/Projects/Map%20Api%20Data%20collect/config/category_mapping.yaml).
+   - Automatically subdivides saturated GN divisions (`>= 60` results or `truncated=True`) into `2×2` quadrant tiles (`raw_nearby_response_sub_*.json`) and merges/deduplicates results by `Business_ID`.
+   - Filters non-tourism noise and controls multi-category overlaps via `BusinessClassifier` using `primaryType`, `types`, word-boundary keyword rules, and `allowed_secondary_pairs`, adding `Is_Primary_Category`, `Google_Primary_Type`, and `Google_Types` to each record.
+   - Performs Point-in-Polygon joins and snaps out-of-boundary locations to the nearest GN division.
 
 3. **Part C — Business Summarizer (`src/gn_business_summarizer.py`)**:
-   - Computes flat business counts and density per $km^2$ using projected equal-area CRS `EPSG:5234`.
+   - Computes per-category counts and densities per $km^2$ (`Business_Count_<Category>`, `Business_Density_<Category>`) using projected equal-area CRS `EPSG:5234`.
+   - Deduplicates `Total_Business_Count` and `Total_Business_Density` by distinct `Business_ID` so multi-category businesses are counted once in GN totals.
 
 4. **Part D — Accessibility Data (`src/gn_accessibility_analyzer.py` & `src/overpass_client.py`)**:
    - Queries OSM Overpass API for bus stops, bus stations, main roads (`trunk`, `primary`, `secondary`), railway stations, and taxi stands.
@@ -207,8 +213,8 @@ All generated datasets are stored in the `output/` directory:
 
 | Deliverable File | Description & Contents Included | Primary Use Case |
 |---|---|---|
-| [`output/business_records_gn.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/business_records_gn.csv) | Raw SME business records collected from Google Places API assigned to GN division IDs with rating & review counts. | SME location profiling & spatial analysis |
-| [`output/gn_business_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_business_summary.csv) | GN-level flat counts & densities per $km^2$ across 5 SME categories. | Supply-side density modeling |
+| [`output/business_records_gn.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/business_records_gn.csv) | Filtered & classified SME business records from Google Places API assigned to GN division IDs, including `Is_Primary_Category`, `Google_Primary_Type`, `Google_Types`, rating, and review counts. | SME location profiling & spatial analysis |
+| [`output/gn_business_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_business_summary.csv) | GN-level per-category counts & densities per $km^2$ across 5 SME categories, plus `Business_ID`-deduplicated `Total_Business_Count` and `Total_Business_Density`. | Supply-side density modeling |
 | [`output/gn_accessibility_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_accessibility_summary.csv) | Deduplicated bus stop density, main road crossing flag (`1`/`0`), distance to main roads, railway station availability (`1`/`0`), railway station distance, and taxi stand distance. | Transport accessibility & infrastructure research |
 | [`output/ds_poi_attraction_master.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/ds_poi_attraction_master.csv) | Master tourist attraction POI dataset classified into Coastal, Nature, Cultural, and Activity groups with Point-on-Surface & area metrics. | Attraction inventory & spatial clustering |
 | [`output/gn_poi_distance_summary.csv`](file:///e:/Projects/Map%20Api%20Data%20collect/output/gn_poi_distance_summary.csv) | Geodesic distances from GN centers to nearest POI groups and 2km / 5km count radiuses. | Demand-side proximity & accessibility features |
@@ -226,13 +232,14 @@ Map Api Data collect/
 │
 ├── config/
 │   ├── settings.yaml                  # Pipeline parameters, operational bbox, CRS (EPSG:5234), & thresholds
-│   ├── category_mapping.yaml          # SME categories & Google Places type mappings
+│   ├── category_mapping.yaml          # SME categories, Google Places type mappings & classification rules
 │   └── osm_poi_taxonomy.yaml          # Standardized OSM POI taxonomy rules
 │
 ├── input/
 │   ├── admin_boundaries/              # Official boundary GeoJSON files
 │   │   ├── lka_admin3.geojson         # DS Division boundaries (Admin Level 3)
 │   │   └── lka_admin4.geojson         # GN Division boundaries (Admin Level 4)
+│   ├── category_queries.csv           # SME category query types (includedTypes / excludedTypes)
 │   └── ds_division_selection.csv      # Configurable DS division target selection frame
 │
 ├── cache/                             # Local HTTP cache (Reduces API costs)
@@ -251,8 +258,11 @@ Map Api Data collect/
 │   ├── main.py                        # Typer CLI entry point (run-ds-gn-pipeline, sync-db, show-selection, etc.)
 │   ├── spatial_bounds.py              # Centralized OperationalBBox & coordinate sanity validation engine
 │   ├── ds_gn_boundary_manager.py      # Part A: GeoJSON boundary loader & Point-on-Surface engine
-│   ├── gn_business_collector.py       # Part B: Google Places API harvester & PIP join engine
-│   ├── gn_business_summarizer.py      # Part C: Business count & density engine (EPSG:5234)
+│   ├── business_classifier.py         # Tier 1 rule engine for business filtering & primary/secondary tagging
+│   ├── gn_business_collector.py       # Part B: Google Places API harvester, GN subdivision & PIP join engine
+│   ├── gn_business_summarizer.py      # Part C: Business count & density engine (EPSG:5234, deduplicated totals)
+│   ├── google_places_client.py        # Google Places API (New) client with multi-type & tile cache support
+│   ├── cache_manager.py               # File-system cache manager for Google Places (including sub-tiles) & OSM
 │   ├── gn_accessibility_analyzer.py   # Part D: OSM transport & accessibility analyzer
 │   ├── ds_poi_harvester.py            # Part E: DS-level attraction POI harvester & classifier
 │   ├── gn_poi_distance_calculator.py  # Part F: Geodesic distance & radius count engine
@@ -262,7 +272,8 @@ Map Api Data collect/
 │   ├── overpass_client.py             # Overpass REST client with endpoint rotator
 │   └── utils.py                       # Logging, caching, & spatial utility helpers
 │
-└── tests/                             # Pytest automated test suite (25 offline tests)
+└── tests/                             # Pytest automated test suite (46 offline tests)
+    ├── test_business_classification.py # Tier 1 classifier, query types, GN subdivision & deduplicated totals tests
     ├── test_spatial_bounds.py         # Operational bbox, inclusive boundaries, & coordinate diagnostic tests
     ├── test_ds_gn_pipeline.py         # Pipeline logic, bus stop deduplication, & taxonomy tests
     ├── test_haversine.py              # Geodesic distance unit tests
