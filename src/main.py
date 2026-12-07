@@ -21,6 +21,7 @@ from src.google_places_client import GooglePlacesClient
 from src.overpass_client import OverpassClient
 
 from src.ds_gn_boundary_manager import load_and_prepare_ds_gn_boundaries, load_ds_selection_frame
+from src.business_classifier import BusinessClassifier
 from src.gn_business_collector import GNBusinessCollector
 from src.gn_business_summarizer import GNBusinessSummarizer
 from src.gn_accessibility_analyzer import GNAccessibilityAnalyzer
@@ -148,11 +149,18 @@ def execute_pipeline(
         return
 
     # Initialize API Clients
+    api_key = loader.get_api_key()
+    places_cfg = loader.settings.get("api", {}).get("google_places", {})
     places_client = GooglePlacesClient(
         api_key=api_key or "",
         cache_manager=cache_mgr,
         logger=logger,
-        strict=strict,
+        nearby_url=places_cfg.get("nearby_url", "https://places.googleapis.com/v1/places:searchNearby"),
+        text_search_url=places_cfg.get("text_search_url", "https://places.googleapis.com/v1/places:searchText"),
+        request_delay_seconds=float(places_cfg.get("request_delay_seconds", 1.0)),
+        max_retries=int(places_cfg.get("max_retries", 3)),
+        retry_backoff_factor=float(places_cfg.get("retry_backoff_factor", 2.0)),
+        max_total_requests_per_run=places_cfg.get("max_total_requests_per_run"),
     ) if api_key else None
 
     overpass_cfg = loader.settings.get("api", {}).get("overpass", {})
@@ -174,7 +182,17 @@ def execute_pipeline(
 
     # Part B: Business Data Collection (Google Places API, GN-Scoped)
     console.print("\n[bold blue]PART B — Business Data Collection (Google Maps, GN-Scoped)[/bold blue]")
-    collector = GNBusinessCollector(places_client=places_client, cache_manager=cache_mgr, logger=logger)
+    classifier = BusinessClassifier(category_mapping=loader.category_mapping, settings=loader.settings)
+    collector = GNBusinessCollector(
+        places_client=places_client,
+        cache_manager=cache_mgr,
+        logger=logger,
+        classifier=classifier,
+        subdivision_trigger_count=int(places_cfg.get("subdivision_trigger_count", 60)),
+        max_subdivision_depth=int(places_cfg.get("max_subdivision_depth", 1)),
+        max_results_per_request=int(places_cfg.get("max_results_per_request", 20)),
+        max_pages_per_query=int(places_cfg.get("max_pages_per_query", 3)),
+    )
     biz_df, _ = collector.collect_and_assign_businesses(gn_gdf, category_queries=enabled_queries, resume=resume)
     console.print(f"[green][OK] Collected & assigned {len(biz_df)} businesses to GN divisions (output/business_records_gn.csv).[/green]")
 

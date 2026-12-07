@@ -1,5 +1,6 @@
+from datetime import datetime
 import time
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional, Sequence, Union
 import requests
 
 from src.cache_manager import CacheManager
@@ -22,8 +23,7 @@ class GooglePlacesClient:
         request_delay_seconds: float = 1.0,
         max_retries: int = 3,
         retry_backoff_factor: float = 2.0,
-        *,
-        strict: bool = False,
+        max_total_requests_per_run: Optional[int] = None,
     ):
         self.api_key = api_key
         self.cache_manager = cache_manager
@@ -33,11 +33,35 @@ class GooglePlacesClient:
         self.request_delay_seconds = request_delay_seconds
         self.max_retries = max_retries
         self.retry_backoff_factor = retry_backoff_factor
-        self.strict = strict
+        self.max_total_requests_per_run = max_total_requests_per_run
 
         self.live_request_count = 0
         self.cache_hit_count = 0
         self.failed_request_count = 0
+
+    def has_budget_remaining(self) -> bool:
+        """Returns True if live request count is below the configured per-run ceiling."""
+        if self.max_total_requests_per_run is None:
+            return True
+        return self.live_request_count < self.max_total_requests_per_run
+
+    @staticmethod
+    def _resolve_included_types(
+        included_type: Optional[Union[str, Sequence[str]]],
+        included_types: Optional[Sequence[str]],
+    ) -> List[str]:
+        if included_types:
+            resolved = [str(t).strip() for t in included_types if str(t).strip()]
+        elif isinstance(included_type, (list, tuple, set)):
+            resolved = [str(t).strip() for t in included_type if str(t).strip()]
+        elif included_type:
+            resolved = [str(included_type).strip()]
+        else:
+            resolved = []
+
+        if not resolved:
+            raise ValueError("At least one Google Places included type must be specified.")
+        return resolved
 
     def search_nearby(
         self,
@@ -46,21 +70,36 @@ class GooglePlacesClient:
         lat: float,
         lon: float,
         radius_m: float,
-        included_type: str,
+        included_type: Optional[Union[str, Sequence[str]]] = None,
+        included_types: Optional[Sequence[str]] = None,
+        excluded_types: Optional[Sequence[str]] = None,
         field_mask: str = PLACES_NEARBY_SEARCH_MASK,
-        resume: bool = True
+        resume: bool = True,
+        tile_id: Optional[str] = None,
+        max_results_per_request: int = 20,
+        max_pages: int = 3,
     ) -> Dict[str, Any]:
         """
-        Executes a Nearby Search request for SMEs within specified town circle.
+        Executes a Nearby Search request for SMEs within specified circle.
+        Supports multiple `includedTypes`, optional `excludedTypes`, and tiled caching (`tile_id`).
         Checks cache first if resume=True.
         """
-        if resume and self.cache_manager.has_google_places_cache(town_id, category):
-            self.logger.info(f"CACHE HIT: Google Places for Town={town_id}, Category={category}")
+        if resume and self.cache_manager.has_google_places_cache(town_id, category, tile_id=tile_id):
+            tile_label = f", Tile={tile_id}" if tile_id else ""
+            self.logger.info(f"CACHE HIT: Google Places for Town={town_id}, Category={category}{tile_label}")
             self.cache_hit_count += 1
-            return self.cache_manager.load_google_places_cache(town_id, category)
+            return self.cache_manager.load_google_places_cache(town_id, category, tile_id=tile_id)
 
         if not self.api_key:
             raise ValueError("GOOGLE_MAPS_API_KEY environment variable is missing or empty.")
+
+        if not self.has_budget_remaining():
+            raise RuntimeError(
+                f"Reached max_total_requests_per_run ({self.max_total_requests_per_run}); aborting live request."
+            )
+
+        resolved_included = self._resolve_included_types(included_type, included_types)
+        resolved_excluded = [str(t).strip() for t in (excluded_types or []) if str(t).strip()]
 
         headers = {
             "Content-Type": "application/json",
@@ -68,9 +107,9 @@ class GooglePlacesClient:
             "X-Goog-FieldMask": field_mask
         }
 
-        payload = {
-            "includedTypes": [included_type],
-            "maxResultCount": 20,
+        payload: Dict[str, Any] = {
+            "includedTypes": resolved_included,
+            "maxResultCount": max_results_per_request,
             "locationRestriction": {
                 "circle": {
                     "center": {
@@ -81,25 +120,36 @@ class GooglePlacesClient:
                 }
             }
         }
+        if resolved_excluded:
+            payload["excludedTypes"] = resolved_excluded
 
-        self.logger.info(f"LIVE API REQUEST: Google Places Nearby Search for Town={town_id}, Category={category}, Type={included_type}")
-        
-        all_places = []
+        tile_label = f", Tile={tile_id}" if tile_id else ""
+        self.logger.info(
+            f"LIVE API REQUEST: Google Places Nearby Search for Town={town_id}, "
+            f"Category={category}{tile_label}, Types={resolved_included}"
+        )
+
+        all_places: List[Dict[str, Any]] = []
         page_count = 1
-        max_pages = 3
 
         response_data = self._make_post_request(self.nearby_url, headers, payload)
         self.live_request_count += 1
-        
+
         places = response_data.get("places", [])
         all_places.extend(places)
         next_page_token = response_data.get("nextPageToken")
 
         while next_page_token and page_count < max_pages:
+            if not self.has_budget_remaining():
+                self.logger.warning(
+                    f"Stopping pagination early for Town={town_id}, Category={category}: "
+                    f"reached max_total_requests_per_run={self.max_total_requests_per_run}."
+                )
+                break
             page_count += 1
             self.logger.info(f"Fetching page {page_count} for Town={town_id}, Category={category} using nextPageToken...")
             time.sleep(2.0)  # Wait for page token activation
-            
+
             page_payload = {**payload, "pageToken": next_page_token}
             try:
                 page_response = self._make_post_request(self.nearby_url, headers, page_payload)
@@ -113,11 +163,15 @@ class GooglePlacesClient:
                 self.logger.warning(f"Pagination request failed for page {page_count}: {e}")
                 break
 
-        consolidated_data = {"places": all_places}
+        consolidated_data: Dict[str, Any] = {
+            "places": all_places,
+            "truncated": bool(next_page_token),
+            "extraction_at": datetime.now().isoformat(),
+        }
 
         # Save to cache immediately
-        self.cache_manager.save_google_places_cache(town_id, category, consolidated_data)
-        
+        self.cache_manager.save_google_places_cache(town_id, category, consolidated_data, tile_id=tile_id)
+
         time.sleep(self.request_delay_seconds)
         return consolidated_data
 

@@ -1,6 +1,6 @@
-SME_Category,Google_Included_Type,Text_Query_Template,Enabled
-Accommodation,lodging,"hotel OR guest house OR homestay in {Town}, Sri Lanka",Yes
-Food_Beverage,restaurant,"restaurant OR cafe in {Town}, Sri Lanka",Yes
-Wellness,spa,"spa OR ayurveda centre in {Town}, Sri Lanka",Yes
-Retail_Handicrafts,store,"souvenir shop OR handicraft shop in {Town}, Sri Lanka",Yes
-Activity_Tour,travel_agency,"tour operator OR travel agency OR surf school OR diving centre in {Town}, Sri Lanka",Yes
+SME_Category,Google_Included_Type,Google_Included_Types,Google_Excluded_Types,Text_Query_Template,Enabled
+Accommodation,lodging,lodging,,"hotel OR guest house OR homestay in {Town}, Sri Lanka",Yes
+Food_Beverage,restaurant,restaurant|cafe,grocery_store|supermarket|convenience_store|gas_station,"restaurant OR cafe in {Town}, Sri Lanka",Yes
+Wellness,spa,spa|wellness_center|yoga_studio,hospital|doctor|dentist|pharmacy,"spa OR ayurveda centre in {Town}, Sri Lanka",Yes
+Retail_Handicrafts,store,gift_shop|jewelry_store|clothing_store|sporting_goods_store|book_store|home_goods_store|market,grocery_store|supermarket|convenience_store|pharmacy|drugstore|hardware_store|electronics_store|auto_parts_store|liquor_store|car_dealer|cell_phone_store|pet_store|department_store|discount_store,"souvenir shop OR handicraft shop in {Town}, Sri Lanka",Yes
+Activity_Tour,travel_agency,travel_agency|tour_agency,lodging|restaurant|grocery_store,"tour operator OR travel agency OR surf school OR diving centre in {Town}, Sri Lanka",Yes

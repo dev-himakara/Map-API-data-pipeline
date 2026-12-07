@@ -48,6 +48,10 @@ class GNBusinessSummarizer:
             # Filter businesses for this GN division
             if not business_records_df.empty and "GN_Division_ID" in business_records_df.columns:
                 sub_biz = business_records_df[business_records_df["GN_Division_ID"] == gn_id]
+                if "Business_Category" in sub_biz.columns:
+                    sub_biz = sub_biz[sub_biz["Business_Category"].isin(self.categories)]
+                if "Business_ID" in sub_biz.columns and "Business_Category" in sub_biz.columns:
+                    sub_biz = sub_biz.drop_duplicates(subset=["Business_ID", "Business_Category"])
             else:
                 sub_biz = pd.DataFrame()
 
@@ -57,17 +61,17 @@ class GNBusinessSummarizer:
                 "GN_Area_km2": round(area_km2, 4)
             }
 
-            total_count = 0
+            category_sum = 0
 
-            # 1. Flat Business Counts per Category
+            # 1. Flat Business Counts per Category (service-level supply per category)
             for cat in self.categories:
                 cat_col_count = f"Business_Count_{cat}"
-                if not sub_biz.empty:
+                if not sub_biz.empty and "Business_Category" in sub_biz.columns:
                     count = int(len(sub_biz[sub_biz["Business_Category"] == cat]))
                 else:
                     count = 0
                 rec[cat_col_count] = count
-                total_count += count
+                category_sum += count
 
             # 2. Flat Business Densities per Category
             for cat in self.categories:
@@ -76,7 +80,14 @@ class GNBusinessSummarizer:
                 count = rec[cat_col_count]
                 rec[cat_col_density] = round(count / area_km2, 4)
 
-            # 3. Totals
+            # 3. Totals (distinct businesses by Business_ID so multi-category SMEs are not double-counted)
+            if not sub_biz.empty and "Business_ID" in sub_biz.columns:
+                valid_ids = sub_biz["Business_ID"].dropna().astype(str).str.strip()
+                valid_ids = valid_ids[valid_ids != ""]
+                total_count = int(valid_ids.nunique())
+            else:
+                total_count = category_sum
+
             rec["Total_Business_Count"] = total_count
             rec["Total_Business_Density"] = round(total_count / area_km2, 4)
 
