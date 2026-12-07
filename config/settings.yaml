@@ -5,6 +5,9 @@ api:
     nearby_url: "https://places.googleapis.com/v1/places:searchNearby"
     text_search_url: "https://places.googleapis.com/v1/places:searchText"
     max_results_per_request: 20
+    max_pages_per_query: 3
+    subdivision_trigger_count: 60
+    max_subdivision_depth: 1
     request_delay_seconds: 1.0
     max_retries: 3
     retry_backoff_factor: 2.0

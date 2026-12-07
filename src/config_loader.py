@@ -37,12 +37,24 @@ class CategoryQueryRecord(BaseModel):
     Google_Included_Type: str
     Text_Query_Template: str
     Enabled: str
+    Google_Included_Types: Optional[List[str]] = None
+    Google_Excluded_Types: Optional[List[str]] = None
 
     @field_validator("Enabled")
     def validate_enabled(cls, v: str) -> str:
         if str(v).strip().lower() not in ("yes", "no", "true", "false"):
             raise ValueError("Enabled column must be 'Yes' or 'No'")
         return str(v).strip().capitalize()
+
+    def resolved_included_types(self) -> List[str]:
+        """Returns configured included types list, falling back to Google_Included_Type."""
+        if self.Google_Included_Types:
+            return self.Google_Included_Types
+        return [self.Google_Included_Type] if self.Google_Included_Type else []
+
+    def resolved_excluded_types(self) -> List[str]:
+        """Returns configured excluded types list (empty list if none)."""
+        return self.Google_Excluded_Types or []
 
 
 class ConfigLoader:
@@ -122,14 +134,29 @@ class ConfigLoader:
         if missing:
             raise ValueError(f"category_queries.csv missing required columns: {missing}")
 
+        def _parse_pipe_list(val: Any) -> Optional[List[str]]:
+            if pd.isna(val):
+                return None
+            items = [x.strip() for x in str(val).split("|") if x.strip()]
+            return items or None
+
+        cat_cfg = self.category_mapping.get("categories", {})
+
         records = []
         for idx, row in df.iterrows():
             try:
+                sme_cat = str(row["SME_Category"]).strip()
+                cat_defaults = cat_cfg.get(sme_cat, {})
+                inc_types = _parse_pipe_list(row.get("Google_Included_Types")) or cat_defaults.get("google_included_types")
+                exc_types = _parse_pipe_list(row.get("Google_Excluded_Types")) or cat_defaults.get("google_excluded_types")
+
                 rec = CategoryQueryRecord(
-                    SME_Category=str(row["SME_Category"]).strip(),
+                    SME_Category=sme_cat,
                     Google_Included_Type=str(row["Google_Included_Type"]).strip(),
                     Text_Query_Template=str(row["Text_Query_Template"]).strip(),
-                    Enabled=str(row["Enabled"]).strip()
+                    Enabled=str(row["Enabled"]).strip(),
+                    Google_Included_Types=list(inc_types) if inc_types else None,
+                    Google_Excluded_Types=list(exc_types) if exc_types else None,
                 )
                 records.append(rec)
             except Exception as e:
