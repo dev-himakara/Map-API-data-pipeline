@@ -5,6 +5,7 @@ Primary entry point for executing the DS Division / GN Division Data Collection 
 """
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
@@ -88,6 +89,8 @@ def execute_pipeline(
     strict: bool = False,
     gn_boundary: str | None = None,
     ds_boundary: str | None = None,
+    places_request_limit: int | None = None,
+    progress: Callable[..., None] | None = None,
 ) -> str | None:
     """Run the collection stages and return the run ID after successful publication."""
     if strict and not (ds_id and db_export and not dry_run and not reset_schema):
@@ -100,6 +103,8 @@ def execute_pipeline(
     cache_mgr = CacheManager()
 
     # Part A: Boundary Data Preparation
+    if progress is not None:
+        progress("boundaries")
     console.print("\n[bold blue]PART A — Boundary Data Preparation[/bold blue]")
     gn_gdf, ds_gdf, topology_logs = load_and_prepare_ds_gn_boundaries(
         loader.settings, logger, gn_file_path=gn_boundary, ds_file_path=ds_boundary,
@@ -160,7 +165,10 @@ def execute_pipeline(
         request_delay_seconds=float(places_cfg.get("request_delay_seconds", 1.0)),
         max_retries=int(places_cfg.get("max_retries", 3)),
         retry_backoff_factor=float(places_cfg.get("retry_backoff_factor", 2.0)),
-        max_total_requests_per_run=places_cfg.get("max_total_requests_per_run"),
+        max_total_requests_per_run=(
+            places_request_limit if places_request_limit is not None else places_cfg.get("max_total_requests_per_run")
+        ),
+        strict=strict,
     ) if api_key else None
 
     overpass_cfg = loader.settings.get("api", {}).get("overpass", {})
@@ -179,9 +187,30 @@ def execute_pipeline(
     enabled_queries = [q for q in queries if getattr(q, "Enabled", "Yes") == "Yes"]
     if strict and not enabled_queries:
         raise ValueError("No Google Places category queries are enabled.")
+    if strict and not resume and places_client is not None:
+        places_client.require_request_budget(len(gn_gdf) * len(enabled_queries))
 
-    # Part B: Business Data Collection (Google Places API, GN-Scoped)
-    console.print("\n[bold blue]PART B — Business Data Collection (Google Maps, GN-Scoped)[/bold blue]")
+    # Part B: Accessibility Data (OSM, GN-Scoped)
+    if progress is not None:
+        progress("accessibility")
+    console.print("\n[bold blue]PART B — Accessibility Data (OSM, GN-Scoped)[/bold blue]")
+    access_analyzer = GNAccessibilityAnalyzer(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
+    access_summary_df = access_analyzer.process_gn_accessibility(gn_gdf, ds_gdf, resume=resume, strict=strict)
+    console.print(
+        "[green][OK] Computed accessibility, deduplicated bus stop density, road crossing flag & "
+        "railway availability (output/gn_accessibility_summary.csv).[/green]"
+    )
+
+    # Part C: POI and Attraction Data (OSM, DS-Scoped)
+    if progress is not None:
+        progress("attractions")
+    console.print("\n[bold blue]PART C — POI and Attraction Data (OSM, DS-Scoped)[/bold blue]")
+    poi_harvester = DSPOIHarvester(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
+    ds_poi_master_df = poi_harvester.harvest_ds_pois(ds_gdf, gn_gdf, resume=resume)
+    console.print(f"[green][OK] Harvested {len(ds_poi_master_df)} tourist attraction POIs (output/ds_poi_attraction_master.csv).[/green]")
+
+    # Part D: Business Data Collection (Google Places API, GN-Scoped)
+    console.print("\n[bold blue]PART D — Business Data Collection (Google Maps, GN-Scoped)[/bold blue]")
     classifier = BusinessClassifier(category_mapping=loader.category_mapping, settings=loader.settings)
     collector = GNBusinessCollector(
         places_client=places_client,
@@ -193,29 +222,16 @@ def execute_pipeline(
         max_results_per_request=int(places_cfg.get("max_results_per_request", 20)),
         max_pages_per_query=int(places_cfg.get("max_pages_per_query", 3)),
     )
-    biz_df, _ = collector.collect_and_assign_businesses(gn_gdf, category_queries=enabled_queries, resume=resume)
+    biz_df, _ = collector.collect_and_assign_businesses(
+        gn_gdf, category_queries=enabled_queries, resume=resume, progress=progress,
+    )
     console.print(f"[green][OK] Collected & assigned {len(biz_df)} businesses to GN divisions (output/business_records_gn.csv).[/green]")
 
-    # Part C: Business Count and Density Per GN Division
-    console.print("\n[bold blue]PART C — Business Count and Density Per GN Division[/bold blue]")
+    # Part E: Business Count and Density Per GN Division
+    console.print("\n[bold blue]PART E — Business Count and Density Per GN Division[/bold blue]")
     summarizer = GNBusinessSummarizer()
     biz_summary_df = summarizer.summarize_gn_businesses(gn_gdf, biz_df)
     console.print("[green][OK] Computed flat business counts & densities (output/gn_business_summary.csv).[/green]")
-
-    # Part D: Accessibility Data (OSM, GN-Scoped)
-    console.print("\n[bold blue]PART D — Accessibility Data (OSM, GN-Scoped)[/bold blue]")
-    access_analyzer = GNAccessibilityAnalyzer(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
-    access_summary_df = access_analyzer.process_gn_accessibility(gn_gdf, ds_gdf, resume=resume, strict=strict)
-    console.print(
-        "[green][OK] Computed accessibility, deduplicated bus stop density, road crossing flag & "
-        "railway availability (output/gn_accessibility_summary.csv).[/green]"
-    )
-
-    # Part E: POI and Attraction Data (OSM, DS-Scoped)
-    console.print("\n[bold blue]PART E — POI and Attraction Data (OSM, DS-Scoped)[/bold blue]")
-    poi_harvester = DSPOIHarvester(overpass_client=overpass_client, cache_manager=cache_mgr, logger=logger)
-    ds_poi_master_df = poi_harvester.harvest_ds_pois(ds_gdf, gn_gdf, resume=resume)
-    console.print(f"[green][OK] Harvested {len(ds_poi_master_df)} tourist attraction POIs (output/ds_poi_attraction_master.csv).[/green]")
 
     # Part F: Distance from GN Divisions to Attractions/POIs
     console.print("\n[bold blue]PART F — Distance from GN Divisions to Attractions/POIs[/bold blue]")
@@ -224,6 +240,8 @@ def execute_pipeline(
     console.print("[green][OK] Computed per-group POI distances and 2km/5km counts (output/gn_poi_distance_summary.csv).[/green]")
 
     # Part G: Final Merged GN-Level Dataset
+    if progress is not None:
+        progress("checking_evidence")
     console.print("\n[bold blue]PART G — Final Merged GN-Level Dataset[/bold blue]")
     master_pipeline = GNMasterPipeline(logger=logger, run_id=f"RUN-{uuid4().hex}" if strict else None)
     gn_master_df = master_pipeline.build_gn_master_dataset(
@@ -260,6 +278,8 @@ def execute_pipeline(
 
     # Optional PostGIS Database Export
     if db_export:
+        if progress is not None:
+            progress("saving_evidence")
         console.print("\n[bold blue]PART I — Cloud PostGIS Database Export (Supabase)[/bold blue]")
         try:
             db_exporter = SupabasePostGISExporter(logger=logger)

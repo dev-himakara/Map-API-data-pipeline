@@ -1,28 +1,7 @@
-"""
-Field masks for Google Places API (New).
-
-COST CONTROL RULES:
-- Use named field masks.
-- Do NOT request reviews, review text, photos, opening hours, editorial summaries, or "*" field masks.
-- Billing Tiers:
-  - Id, Location, DisplayName, PrimaryType, Types, FormattedAddress -> Basic / Essentials
-  - Rating, UserRatingCount -> Atmosphere / Pro Tier (warn user before execution if enabled)
-"""
+"""Field masks that keep Google Places Nearby Search (New) at the Pro tier."""
 
 # Nearby Search field mask for tourism SME discovery
 PLACES_NEARBY_SEARCH_MASK = (
-    "places.id,"
-    "places.displayName,"
-    "places.formattedAddress,"
-    "places.location,"
-    "places.primaryType,"
-    "places.types,"
-    "places.rating,"
-    "places.userRatingCount"
-)
-
-# Minimal field mask if rating/userRatingCount are omitted to reduce cost
-PLACES_NEARBY_SEARCH_BASIC_MASK = (
     "places.id,"
     "places.displayName,"
     "places.formattedAddress,"

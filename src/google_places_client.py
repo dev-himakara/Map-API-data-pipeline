@@ -7,6 +7,10 @@ from src.cache_manager import CacheManager
 from config.field_masks import PLACES_NEARBY_SEARCH_MASK, PLACES_BUS_STATION_MASK
 
 
+class PlacesRequestBudgetExceeded(RuntimeError):
+    """The configured Places request budget cannot cover the next operation."""
+
+
 class GooglePlacesClient:
     """
     Client for Google Places API (New) using official REST endpoints.
@@ -24,6 +28,7 @@ class GooglePlacesClient:
         max_retries: int = 3,
         retry_backoff_factor: float = 2.0,
         max_total_requests_per_run: Optional[int] = None,
+        strict: bool = False,
     ):
         self.api_key = api_key
         self.cache_manager = cache_manager
@@ -34,6 +39,7 @@ class GooglePlacesClient:
         self.max_retries = max_retries
         self.retry_backoff_factor = retry_backoff_factor
         self.max_total_requests_per_run = max_total_requests_per_run
+        self.strict = strict
 
         self.live_request_count = 0
         self.cache_hit_count = 0
@@ -44,6 +50,14 @@ class GooglePlacesClient:
         if self.max_total_requests_per_run is None:
             return True
         return self.live_request_count < self.max_total_requests_per_run
+
+    def require_request_budget(self, minimum_requests: int = 1) -> None:
+        limit = self.max_total_requests_per_run
+        if limit is not None and minimum_requests > limit - self.live_request_count:
+            raise PlacesRequestBudgetExceeded(
+                f"Google Places request budget is {limit}. "
+                f"Used {self.live_request_count}. At least {minimum_requests} more required."
+            )
 
     @staticmethod
     def _resolve_included_types(
@@ -93,11 +107,7 @@ class GooglePlacesClient:
         if not self.api_key:
             raise ValueError("GOOGLE_MAPS_API_KEY environment variable is missing or empty.")
 
-        if not self.has_budget_remaining():
-            raise RuntimeError(
-                f"Reached max_total_requests_per_run ({self.max_total_requests_per_run}); aborting live request."
-            )
-
+        self.require_request_budget()
         resolved_included = self._resolve_included_types(included_type, included_types)
         resolved_excluded = [str(t).strip() for t in (excluded_types or []) if str(t).strip()]
 
@@ -133,14 +143,14 @@ class GooglePlacesClient:
         page_count = 1
 
         response_data = self._make_post_request(self.nearby_url, headers, payload)
-        self.live_request_count += 1
-
         places = response_data.get("places", [])
         all_places.extend(places)
         next_page_token = response_data.get("nextPageToken")
 
         while next_page_token and page_count < max_pages:
             if not self.has_budget_remaining():
+                if self.strict:
+                    self.require_request_budget()
                 self.logger.warning(
                     f"Stopping pagination early for Town={town_id}, Category={category}: "
                     f"reached max_total_requests_per_run={self.max_total_requests_per_run}."
@@ -153,7 +163,6 @@ class GooglePlacesClient:
             page_payload = {**payload, "pageToken": next_page_token}
             try:
                 page_response = self._make_post_request(self.nearby_url, headers, page_payload)
-                self.live_request_count += 1
                 new_places = page_response.get("places", [])
                 all_places.extend(new_places)
                 next_page_token = page_response.get("nextPageToken")
@@ -226,7 +235,6 @@ class GooglePlacesClient:
 
         # Cache result
         self.cache_manager.save_bus_station_cache(town_id, response_data)
-        self.live_request_count += 1
         
         time.sleep(self.request_delay_seconds)
         return response_data
@@ -237,6 +245,8 @@ class GooglePlacesClient:
         backoff = 1.0
 
         while retry_count <= self.max_retries:
+            self.require_request_budget()
+            self.live_request_count += 1
             try:
                 res = requests.post(url, headers=headers, json=payload, timeout=30)
                 if res.status_code == 200:

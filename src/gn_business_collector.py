@@ -2,6 +2,7 @@ import math
 from collections import Counter
 from pathlib import Path
 from datetime import datetime
+from collections.abc import Callable
 from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
 import geopandas as gpd
@@ -184,8 +185,9 @@ class GNBusinessCollector:
 
         is_saturated = bool(res_data.get("truncated")) or (len(base_places) >= self.subdivision_trigger_count)
         if not sub_responses and is_saturated and self.max_subdivision_depth > 0 and self.places_client:
-            budget_ok = getattr(self.places_client, "has_budget_remaining", lambda: True)()
-            if budget_ok:
+            has_budget = getattr(self.places_client, "has_budget_remaining", lambda: True)
+            strict = getattr(self.places_client, "strict", False)
+            if strict or has_budget():
                 sub_circles = self._build_subdivision_circles(geom)
                 if len(sub_circles) > 1:
                     self.logger.info(
@@ -194,7 +196,7 @@ class GNBusinessCollector:
                         f"subdividing into {len(sub_circles)} tiles."
                     )
                     for idx, (sub_lat, sub_lon, sub_radius) in enumerate(sub_circles):
-                        if not getattr(self.places_client, "has_budget_remaining", lambda: True)():
+                        if not strict and not has_budget():
                             self.logger.warning(
                                 f"Stopping subdivision for GN={gn_id}, Category={cat_name}: request budget exhausted."
                             )
@@ -239,7 +241,8 @@ class GNBusinessCollector:
         gn_gdf: gpd.GeoDataFrame,
         category_queries: List[Any],
         selected_ds_ids: Optional[List[str]] = None,
-        resume: bool = True
+        resume: bool = True,
+        progress: Callable[..., None] | None = None,
     ) -> Tuple[pd.DataFrame, List[Dict[str, Any]]]:
         """
         Queries Google Places API per GN division for each category, filters/classifies records,
@@ -255,7 +258,7 @@ class GNBusinessCollector:
         raw_businesses: List[Dict[str, Any]] = []
         filter_stats: Counter = Counter()
 
-        for _, gn_row in target_gns.iterrows():
+        for completed_gns, (_, gn_row) in enumerate(target_gns.iterrows()):
             gn_id = gn_row["GN_Division_ID"]
             ds_id = gn_row["DS_Division_ID"]
             rep_lat = gn_row["GN_PointOnSurface_Lat"]
@@ -266,6 +269,10 @@ class GNBusinessCollector:
 
             for q in category_queries:
                 cat_name, included_types, excluded_types = self._extract_query_spec(q)
+                if progress is not None:
+                    gn_name = gn_row.get("GN_Division_Name")
+                    progress("businesses", gn_name=gn_name if isinstance(gn_name, str) else None,
+                             category=cat_name, completed_gns=completed_gns, total_gns=len(target_gns))
                 places, collection_time = self._fetch_places_for_gn_category(
                     gn_id=gn_id,
                     cat_name=cat_name,
@@ -311,6 +318,9 @@ class GNBusinessCollector:
                         "Data_Collection_At": collection_time,
                         "Data_Source": "Google Places API (New)"
                     })
+
+        if progress is not None:
+            progress("organising_businesses")
 
         if filter_stats:
             total_acc = sum(v for k, v in filter_stats.items() if k.startswith("accepted:"))
