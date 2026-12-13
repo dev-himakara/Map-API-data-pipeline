@@ -11,7 +11,7 @@ from src.cache_manager import CacheManager
 from src.config_loader import ConfigLoader
 from src.gn_business_collector import GNBusinessCollector
 from src.gn_business_summarizer import GNBusinessSummarizer
-from src.google_places_client import GooglePlacesClient
+from src.google_places_client import GooglePlacesClient, PlacesRequestBudgetExceeded
 from src.utils import setup_logger
 
 logger = setup_logger("test_business_classification")
@@ -156,6 +156,22 @@ def test_google_places_client_sends_multi_included_and_excluded_types(tmp_path):
     assert cache_mgr.has_google_places_cache("GN001", "Retail_Handicrafts", tile_id="sub_0")
 
 
+@pytest.mark.parametrize("status_code", [200, 503])
+def test_google_places_does_not_exceed_budget_during_pagination_or_retry(tmp_path, status_code):
+    cache = CacheManager(cache_dir=tmp_path / "cache")
+    client = GooglePlacesClient("dummy-key", cache, logger, max_total_requests_per_run=1, strict=True)
+    response = MagicMock(status_code=status_code)
+    response.json.return_value = {"places": [], "nextPageToken": "more"}
+
+    with patch("src.google_places_client.requests.post", return_value=response) as post, \
+         patch("src.google_places_client.time.sleep"), \
+         pytest.raises(PlacesRequestBudgetExceeded, match="Used 1"):
+        client.search_nearby("GN001", "Accommodation", 6.01, 80.01, 1000, included_type="lodging")
+
+    assert post.call_count == client.live_request_count == 1
+    assert not cache.has_google_places_cache("GN001", "Accommodation")
+
+
 def test_collector_subdivides_saturated_gn_and_deduplicates(tmp_path, monkeypatch):
     poly = sg.Polygon([(80.0, 6.0), (80.05, 6.0), (80.05, 6.05), (80.0, 6.05)])
     rep = poly.representative_point()
@@ -232,11 +248,18 @@ def test_collector_subdivides_saturated_gn_and_deduplicates(tmp_path, monkeypatc
         max_subdivision_depth=1,
     )
 
+    progress = MagicMock()
     df, _ = collector.collect_and_assign_businesses(
         gn_gdf,
         category_queries=[{"SME_Category": "Accommodation", "Google_Included_Type": "lodging"}],
         resume=False,
+        progress=progress,
     )
+    assert progress.call_args_list[0].args == ("businesses",)
+    assert progress.call_args_list[0].kwargs == {
+        "gn_name": "GN One", "category": "Accommodation", "completed_gns": 0, "total_gns": 1,
+    }
+    assert progress.call_args_list[-1].args == ("organising_businesses",)
 
     # 1 base call + 4 quadrant calls
     assert mock_client.search_nearby.call_count == 5

@@ -1,5 +1,5 @@
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 import pandas as pd
 import geopandas as gpd
@@ -108,7 +108,7 @@ class GNMasterPipeline:
             
         merged["industrial_presence_flag"] = False
         merged["source_name"] = "Tourism SME Pipeline"
-        merged["data_collection_date"] = pd.to_datetime(datetime.now().isoformat())
+        merged["data_collection_date"] = pd.Timestamp.now(tz=timezone.utc)
         merged["data_quality_flag"] = merged.apply(evaluate_quality, axis=1)
 
         # Transport_Access metrics (prefer Part D computed values; fall back gracefully if absent)

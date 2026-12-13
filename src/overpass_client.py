@@ -20,7 +20,9 @@ class OverpassClient:
         fallback_urls: Optional[List[str]] = None,
         request_delay_seconds: float = 2.0,
         timeout_seconds: int = 90,
-        max_retries: int = 3
+        max_retries: int = 3,
+        *,
+        strict: bool = False,
     ):
         self.cache_manager = cache_manager
         self.logger = logger
@@ -33,6 +35,7 @@ class OverpassClient:
         self.request_delay_seconds = request_delay_seconds
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
+        self.strict = strict
 
         self.live_request_count = 0
         self.cache_hit_count = 0
@@ -66,6 +69,9 @@ class OverpassClient:
                     )
                     if res.status_code == 200:
                         data = res.json()
+                        if self.strict and isinstance(data, dict) and data.get("remark"):
+                            self.logger.warning("Overpass reported an incomplete query response.")
+                            continue
                         if isinstance(data, dict) and "elements" in data:
                             self.cache_manager.save_osm_roads_cache(cache_key, data)
                             self.live_request_count += 1
@@ -87,6 +93,8 @@ class OverpassClient:
 
         self.failed_request_count += 1
         self.logger.error(f"All Overpass endpoints failed for Key={cache_key}.")
+        if self.strict:
+            raise RuntimeError(f"Overpass collection failed for {cache_key}.")
         empty_data = {"elements": []}
         return empty_data
 

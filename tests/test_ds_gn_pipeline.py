@@ -6,6 +6,7 @@ import geopandas as gpd
 import shapely.geometry as sg
 from unittest.mock import MagicMock
 
+from src import main as pipeline_cli
 from src.ds_gn_boundary_manager import load_and_prepare_ds_gn_boundaries, compute_equal_area_km2, load_ds_selection_frame
 from src.gn_business_collector import GNBusinessCollector
 from src.gn_business_summarizer import GNBusinessSummarizer
@@ -78,6 +79,46 @@ def test_equal_area_km2_calculation(sample_polygons):
     gn_metric = compute_equal_area_km2(gn_gdf.copy(), projected_crs="EPSG:5234")
     assert "Area_km2" in gn_metric.columns
     assert (gn_metric["Area_km2"] > 0).all()
+
+
+@pytest.mark.parametrize("outcome", ["published", "unpublished", "overpass_failed"])
+def test_integrated_collection(sample_polygons, monkeypatch, outcome):
+    gn_gdf, ds_gdf = sample_polygons
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "fixture-key")
+    monkeypatch.setattr(pipeline_cli, "load_and_prepare_ds_gn_boundaries", lambda *args, **kwargs: (gn_gdf, ds_gdf, []))
+    inputs = Path("input")
+    inputs.mkdir()
+    shutil.copy2(Path(__file__).resolve().parents[1] / "input" / "category_queries.csv", inputs)
+    places_client = MagicMock()
+    places_client.search_nearby.return_value = {"places": []}
+    monkeypatch.setattr(pipeline_cli, "GooglePlacesClient", lambda **kwargs: places_client)
+    overpass_client = MagicMock()
+    def query_overpass(cache_key, *args, **kwargs):
+        if outcome == "overpass_failed" and cache_key.startswith("ds_poi_attractions_"):
+            raise RuntimeError("Overpass collection failed")
+        return {"elements": []}
+
+    overpass_client.query_overpass.side_effect = query_overpass
+    monkeypatch.setattr(pipeline_cli, "OverpassClient", lambda **kwargs: overpass_client)
+    exporter = MagicMock()
+    exporter.sync_from_output_dir.return_value = {"dss_published_batches": outcome == "published"}
+    monkeypatch.setattr(pipeline_cli, "SupabasePostGISExporter", lambda **kwargs: exporter)
+
+    options = {"destination_type": "Coastal", "resume": False, "db_export": True, "strict": True}
+    if outcome == "overpass_failed":
+        with pytest.raises(RuntimeError, match="Overpass collection failed"):
+            pipeline_cli.execute_pipeline("DS01", **options)
+        places_client.search_nearby.assert_not_called()
+        exporter.sync_from_output_dir.assert_not_called()
+        return
+    if outcome == "published":
+        pipeline_run_id = pipeline_cli.execute_pipeline("DS01", **options)
+        master = pd.read_csv("output/gn_division_master_dataset.csv")
+        assert list(master["pipeline_run_id"].unique()) == [pipeline_run_id]
+    else:
+        with pytest.raises(RuntimeError, match="not published"):
+            pipeline_cli.execute_pipeline("DS01", **options)
+    assert exporter.sync_from_output_dir.call_args.kwargs["prepare_schema"] is False
 
 
 def test_gn_business_summarizer(sample_polygons):

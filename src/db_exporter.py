@@ -50,9 +50,10 @@ class SupabasePostGISExporter:
                 "Database URL not found. Please set SUPABASE_DB_URL in your .env file or environment."
             )
 
-        # Ensure psycopg2 connection prefix if generic postgresql URI
-        if self.db_url.startswith("postgres://"):
-            self.db_url = self.db_url.replace("postgres://", "postgresql://", 1)
+        # Keep the pipeline on its declared driver across SQLAlchemy versions.
+        scheme, separator, address = self.db_url.partition("://")
+        if separator and scheme in {"postgres", "postgresql"}:
+            self.db_url = f"postgresql+psycopg2://{address}"
 
         self.engine = create_engine(self.db_url, pool_pre_ping=True)
 
@@ -927,6 +928,8 @@ class SupabasePostGISExporter:
         ds_gdf: Optional[gpd.GeoDataFrame] = None,
         if_exists: str = "upsert_ds",
         reset_schema: bool = False,
+        *,
+        prepare_schema: bool = True,
     ) -> Dict[str, bool]:
         """
         Reads generated output CSVs and boundary GeoDataFrames, syncing all layers
@@ -935,13 +938,15 @@ class SupabasePostGISExporter:
         out_path = Path(output_dir)
         results: Dict[str, bool] = {}
 
-        if self._is_postgres():
-            self.verify_postgis()
-
-        if reset_schema or if_exists == "replace":
-            reset_normalized_schema(self.engine, logger=self.logger)
-        else:
-            ensure_normalized_schema(self.engine, logger=self.logger)
+        if prepare_schema:
+            if self._is_postgres():
+                self.verify_postgis()
+            if reset_schema or if_exists == "replace":
+                reset_normalized_schema(self.engine, logger=self.logger)
+            else:
+                ensure_normalized_schema(self.engine, logger=self.logger)
+        elif reset_schema or if_exists == "replace":
+            raise ValueError("Replacing the database schema requires schema preparation.")
 
         master_csv = out_path / "gn_division_master_dataset.csv"
         biz_csv = out_path / "business_records_gn.csv"
